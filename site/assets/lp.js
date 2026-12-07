@@ -94,11 +94,12 @@
       if (document.fonts) document.fonts.ready.then(go);
       return;
     }
-    msgs.forEach(function (m) { m.classList.add('wait'); });
+    // The first message is there from the start, so the phone is never empty; the rest arrive one by one.
+    msgs.slice(1).forEach(function (m) { m.classList.add('wait'); });
     var typing = chat.querySelector('.typing');
     var body = chat.querySelector('.chat-body') || chat;
     var play = function () {
-      var i = 0;
+      var i = 1;
       (function next() {
         if (i >= msgs.length) { if (typing) typing.classList.remove('on'); return; }
         var m = msgs[i++];
