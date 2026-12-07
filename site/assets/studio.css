@@ -1,0 +1,66 @@
+/* Studio pages (studio-*): the web Studio window in the hero, and the "one place" grid.
+   Loaded after lp.css. Reuses its chat classes (.chat-body, .msg, .btns, .typing), so lp.js animates the chat as on the WhatsApp pages. */
+
+/* The window: address bar, side list (from 600px), chat, input */
+.win {
+  position: relative; z-index: 1; width: min(100%, 540px); border-radius: 18px; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1px #0a0b1e1f, 0 28px 60px -28px rgba(10, 11, 30, .4);
+}
+.win-bar { display: flex; align-items: center; gap: 12px; padding: 10px 14px; background: var(--soft); border-block-end: 1px solid var(--line); direction: ltr; }
+.win-bar .dots { display: flex; gap: 6px; }
+.win-bar .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--off); }
+.win-bar .url {
+  flex: 1; min-width: 0; text-align: center; direction: ltr; font-size: .75rem; color: var(--muted);
+  background: #fff; border-radius: 999px; padding: 4px 12px; box-shadow: var(--ring); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.win-main { display: grid; height: 560px; }
+@media (max-width: 560px) { .win-main { height: 520px; } }
+@media (min-width: 600px) { .win-main { grid-template-columns: 148px 1fr; } }
+
+.win-side { display: none; }
+@media (min-width: 600px) {
+  .win-side { display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--soft); border-inline-end: 1px solid var(--line); font-size: .8125rem; line-height: 1.35; }
+}
+.win-side b { display: block; padding: 10px 8px 4px; color: var(--small); font-size: .6875rem; font-weight: 700; }
+.win-side b:first-child { padding-block-start: 0; }
+.win-side span { display: block; padding: 6px 8px; border-radius: 8px; color: var(--body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-side span.on { background: #fff; color: var(--ink); font-weight: 700; box-shadow: var(--ring); }
+
+.win-chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.win-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-block-end: 1px solid var(--line); font-size: .8125rem; }
+.win-head b { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-head small { flex: none; padding: 2px 10px; border-radius: 999px; background: #f3ffd6; color: var(--ink); font-size: .75rem; font-weight: 700; }
+
+/* The chat inside the window: plain white, Studio-style bubbles */
+.win .chat-body { background: #fff; padding: 14px 14px 18px; gap: 10px; }
+.win .msg { box-shadow: none; border-radius: 14px; font-size: .9rem; }
+.win .msg.out { background: var(--soft-2); border-start-end-radius: 4px; }
+.win .msg.in { background: #fff; box-shadow: var(--ring); border-start-start-radius: 4px; }
+.win .msg.sys { align-self: center; max-width: none; padding: 2px 10px; background: none; color: var(--muted); font-size: .8125rem; }
+/* The price card: two real buttons instead of WhatsApp's reply rows */
+.win .msg.price { max-width: 92%; border: 1px solid var(--line-strong); box-shadow: 0 6px 18px -10px rgba(10, 11, 30, .25); }
+.win .msg .btns { display: flex; gap: 8px; margin: 10px 0 2px; border: 0; }
+.win .msg .btns span { flex: 0 0 auto; display: grid; place-items: center; padding: 8px 14px; border-radius: 999px; background: var(--soft); color: var(--ink); font-size: .8125rem; white-space: nowrap; }
+.win .msg .btns span:first-child { flex: 1 1 auto; background: var(--lime); box-shadow: inset 0 0 0 1px var(--lime-edge); }
+.win .msg .btns span + span { border: 0; }
+.win .typing { background: var(--soft); }
+
+.win-input { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; border-block-start: 1px solid var(--line); }
+.win-input span { flex: 1; min-width: 0; padding: 10px 14px; border-radius: 14px; background: var(--soft); color: var(--small); font-size: .875rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-input b { flex: none; width: 38px; height: 38px; border-radius: 50%; background: var(--ink); display: grid; place-items: center; }
+.win-input b svg { width: 18px; height: 18px; fill: #fff; }
+
+/* One place: what stays in the account */
+.place .grid { display: grid; gap: 12px; }
+@media (min-width: 700px) { .place .grid { grid-template-columns: repeat(2, 1fr); gap: 16px; } }
+@media (min-width: 1100px) { .place .grid { grid-template-columns: repeat(4, 1fr); } }
+.place .grid > div { background: var(--soft); border-radius: var(--r-card); padding: 22px 20px 24px; display: grid; grid-template-columns: 44px 1fr; column-gap: 16px; align-content: start; }
+.place .grid > div > :not(.ic) { grid-column: 2; }
+.place .ic { grid-row: span 2; width: 44px; height: 44px; border-radius: 14px; background: var(--lime); display: grid; place-items: center; }
+@media (min-width: 700px) {
+  .place .grid > div { display: block; padding: 26px 24px 28px; }
+  .place .ic { margin-block-end: 18px; }
+}
+.place .ic svg { width: 22px; height: 22px; fill: var(--ink); }
+.place h3 { font-size: var(--fs-h3); line-height: 1.3; margin-block-end: 8px; }
+.place p { color: var(--muted); }
