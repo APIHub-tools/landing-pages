@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# New landing page from an existing one:  bin/new-page <slug> "<name in Hebrew>" [copy-from-slug]
+# Example: bin/new-page clinics "שיווק לקליניקות" social
+set -euo pipefail
+slug="${1:?usage: bin/new-page <slug> \"<name>\" [from]}"; name="${2:?give the page a Hebrew name}"; from="${3:-social}"
+cd "$(dirname "$0")/.."
+[[ "$slug" =~ ^[a-z0-9-]+$ ]] || { echo "slug: lowercase english letters, digits and - only"; exit 1; }
+[ -e "site/$slug" ] && { echo "site/$slug already exists"; exit 1; }
+[ -f "site/$from/index.html" ] || { echo "no page site/$from"; exit 1; }
+mkdir -p "site/$slug"
+sed "s/data-page=\"$from\"/data-page=\"$slug\"/" "site/$from/index.html" > "site/$slug/index.html"
+# add it to the directory page
+SLUG="$slug" NAME="$name" node -e '
+const fs=require("fs"), f="site/index.html"; let s=fs.readFileSync(f,"utf8");
+s=s.replace(/(var PAGES = \[[\s\S]*?)(\n  \];)/, (m,a,b)=>a+"\n    [" + JSON.stringify(process.env.SLUG) + ", " + JSON.stringify(process.env.NAME) + "],"+b);
+fs.writeFileSync(f,s);'
+echo "created site/$slug/index.html (copied from $from). Edit the text, then: git add -A && git commit -m \"page: $slug\" && git push"

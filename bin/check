@@ -1,0 +1,21 @@
+#!/usr/bin/env node
+// Quick sanity check of every page (optional; the deploy never waits for it): node bin/check
+const fs = require('fs'), path = require('path');
+const site = path.join(__dirname, '..', 'site');
+const pages = fs.readdirSync(site).filter(d => fs.existsSync(path.join(site, d, 'index.html')));
+let bad = 0;
+for (const slug of pages) {
+  const html = fs.readFileSync(path.join(site, slug, 'index.html'), 'utf8');
+  const fail = [];
+  if (!/<html lang="he" dir="rtl">/.test(html)) fail.push('missing <html lang="he" dir="rtl">');
+  if (!new RegExp(`data-page="${slug}"`).test(html)) fail.push(`body data-page is not "${slug}"`);
+  const h1 = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
+  if (h1.length !== 1) fail.push(`${h1.length} <h1> (want 1)`);
+  else if (h1[0].length > 34) fail.push(`h1 is ${h1[0].length} chars (keep ≤ 34 so it fits 2 lines on a phone)`);
+  for (const need of ['data-hero-cta', 'data-final-cta', 'class="sticky-cta"', 'data-cta="signup"', '../assets/lp.js', '../assets/config.js']) if (!html.includes(need)) fail.push(`missing ${need}`);
+  for (const m of html.matchAll(/href="\.\.\/([a-z0-9-]+)\/"/g)) if (!fs.existsSync(path.join(site, m[1], 'index.html'))) fail.push(`link to ../${m[1]}/ has no page`);
+  if (/TODO|lorem/i.test(html)) fail.push('TODO or lorem left in the text');
+  console.log(`${fail.length ? '✗' : '✓'} ${slug}${fail.length ? '\n   - ' + fail.join('\n   - ') : ''}`);
+  bad += fail.length ? 1 : 0;
+}
+process.exit(bad ? 1 : 0);

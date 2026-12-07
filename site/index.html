@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>דפי נחיתה | APIhub</title>
+<meta name="robots" content="noindex">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;700;800;900&display=swap">
+<link rel="stylesheet" href="assets/lp.css">
+<style>
+  .dir { padding-block: 48px 96px; }
+  .dir h1 { font-size: var(--fs-h2); letter-spacing: -.025em; line-height: 1.1; }
+  .dir .lead { margin-block: 12px 36px; }
+  .pages { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .pages li { display: grid; gap: 10px; padding: 20px 22px; border-radius: var(--r-card); box-shadow: var(--ring); }
+  @media (min-width: 860px) { .pages li { grid-template-columns: 1fr auto; align-items: center; } }
+  .pages b { display: block; color: var(--ink); font-size: 1.125rem; }
+  .pages code { font-size: .8125rem; color: var(--muted); direction: ltr; unicode-bidi: embed; word-break: break-all; }
+  .pages .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pages .btn { min-height: 44px; font-size: .9375rem; padding-inline: 18px; }
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap"><a class="logo" href="https://apihub.co.il"><img src="assets/logo.svg" alt="APIhub" width="102" height="26"></a></div></header>
+<main class="dir"><div class="wrap">
+  <h1>דפי הנחיתה של APIhub</h1>
+  <p class="lead">כל דף נבנה סביב מוצר אחד. הקישור לפרסום כבר כולל תגי UTM, כך שכל הרשמה שמגיעה ממנו נספרת לדף הנכון ב-GA4.</p>
+  <ul class="pages" id="pages"></ul>
+</div></main>
+<script>
+  // The list of pages. A new page = one more line here (bin/new-page adds it for you).
+  var PAGES = [
+    ['social', 'סושיאל וקמפיינים מהוואטסאפ'],
+    ['sites', 'אתר או דף נחיתה בדקות'],
+    ['reels', 'ריל עם כתוביות בעברית'],
+    ['dubbing', 'דיבוב בקול שלכם'],
+    ['avatar', 'אווטאר שמדבר בשבילכם'],
+  ];
+  var base = location.href.replace(/[^/]*$/, '');
+  var ul = document.getElementById('pages');
+  PAGES.forEach(function (p) {
+    var url = base + p[0] + '/';
+    var ad = url + '?utm_source=facebook&utm_medium=paid&utm_campaign=' + p[0];
+    var li = document.createElement('li');
+    li.innerHTML = '<div><b></b><code></code></div><div class="acts"><a class="btn btn-outline" target="_blank" rel="noopener">לפתוח</a><button class="btn btn-lime" type="button">להעתיק קישור לפרסום</button></div>';
+    li.querySelector('b').textContent = p[1];
+    li.querySelector('code').textContent = ad;
+    li.querySelector('a').href = url;
+    li.querySelector('button').onclick = function (e) {
+      navigator.clipboard.writeText(ad).then(function () { e.target.textContent = 'הועתק'; setTimeout(function () { e.target.textContent = 'להעתיק קישור לפרסום'; }, 1500); });
+    };
+    ul.appendChild(li);
+  });
+</script>
+</body>
+</html>
