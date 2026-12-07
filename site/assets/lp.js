@@ -84,7 +84,16 @@
   // WhatsApp chat demo: messages arrive one by one when the phone scrolls into view.
   document.querySelectorAll('[data-chat]').forEach(function (chat) {
     var msgs = [].slice.call(chat.querySelectorAll('.msg'));
-    if (reduce || !('IntersectionObserver' in window)) return;
+    if (reduce || !('IntersectionObserver' in window)) {
+      // No animation: open the chat at the price card, so the approval and the result below it show.
+      var sc = chat.querySelector('.chat-body') || chat, card = sc.querySelector('.btns');
+      var go = function () {
+        sc.scrollTop = card ? card.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - 90 : sc.scrollHeight;
+      };
+      go(); window.addEventListener('load', go);
+      if (document.fonts) document.fonts.ready.then(go);
+      return;
+    }
     msgs.forEach(function (m) { m.classList.add('wait'); });
     var typing = chat.querySelector('.typing');
     var body = chat.querySelector('.chat-body') || chat;

@@ -318,5 +318,5 @@ section { padding-block: clamp(72px, 10vw, 128px); }
 /* Reveal: only when JS added .js-reveal and motion is allowed */
 .js-reveal .reveal { opacity: 0; transform: translateY(14px); transition: opacity .6s var(--spring), transform .6s var(--spring); }
 .js-reveal .reveal.in { opacity: 1; transform: none; }
-.nw { white-space: nowrap; }
+.nw { white-space: nowrap; direction: ltr; unicode-bidi: isolate; }
 .offer .h2 + .lead { margin-block-start: 14px; }
