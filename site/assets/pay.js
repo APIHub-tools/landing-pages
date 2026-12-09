@@ -26,6 +26,7 @@
       terms: 'כדי להמשיך צריך לאשר את תנאי השימוש.',
       price: 'המחיר התעדכן. רעננו את הדף ונסו שוב.',
       rate: 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.',
+      busy: 'יש עכשיו עומס על ההרשמה. נסו שוב בעוד כמה דקות.',
       other: 'לא הצלחנו לפתוח את דף התשלום. נסו שוב בעוד רגע, או כתבו לנו בוואטסאפ.'
     };
     var d = document.createElement('dialog');
@@ -39,6 +40,7 @@
         '<label>שם מלא<input name="name" autocomplete="name" maxlength="80" required></label>' +
         '<label>אימייל<input name="email" type="email" autocomplete="email" inputmode="email" dir="ltr" maxlength="120" required></label>' +
         '<label>טלפון נייד<input name="phone" type="tel" autocomplete="tel" inputmode="tel" dir="ltr" maxlength="20" required></label>' +
+        '<p class="buy-why">השם, המייל והטלפון משמשים לחשבונית, לגישה לקורס ולקשר בנוגע להזמנה, ועוברים ל-SUMIT לצורך החיוב. <a href="#terms" data-terms>פרטי המוכר, ביטול והחזר כספי</a></p>' +
         '<label class="buy-terms"><input type="checkbox" name="terms" required><span>אני מאשר/ת את <a href="https://apihub.co.il/terms" target="_blank" rel="noopener">תנאי השימוש</a> ואת <a href="https://apihub.co.il/privacy" target="_blank" rel="noopener">מדיניות הפרטיות</a></span></label>' +
         '<p class="buy-err" role="alert" hidden></p>' +
         '<button type="submit" class="buy-go">לתשלום מאובטח</button>' +
@@ -55,6 +57,7 @@
     var pe = d.querySelector('[data-p]'); if (pe) pe.textContent = price + ' ₪';
     var we = d.querySelector('[data-wa]'); if (we) we.href = wa;
     d.querySelector('.buy-x').onclick = function () { d.close(); };
+    var te = d.querySelector('[data-terms]'); if (te) te.onclick = function () { d.close(); };   // the link then scrolls to the page's terms
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });   // a click on the backdrop
     body.appendChild(d);
 

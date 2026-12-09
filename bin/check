@@ -43,7 +43,7 @@ for (const slug of pages) {
   const sale = /<body[^>]* data-product="/.test(html);
   if (h1.length === 1 && !sale && h1[0].length > 34) fail.push(`h1 is ${h1[0].length} chars (keep ≤ 34 so it fits 2 lines on a phone)`);
   const needs = sale
-    ? ['data-product-name="', 'data-price="', 'data-cta="buy"', '../assets/pay.js', '../assets/pay.css', '../assets/lp.js', '../assets/config.js']
+    ? ['data-product-name="', 'data-price="', 'data-cta="buy"', 'id="terms"', '../assets/pay.js', '../assets/pay.css', '../assets/lp.js', '../assets/config.js']
     : ['data-hero-cta', 'data-final-cta', 'class="sticky-cta"', 'data-cta="signup"', '../assets/lp.js', '../assets/config.js'];
   for (const need of needs) if (!html.includes(need)) fail.push(`missing ${need}`);
   if (sale && !fs.existsSync(path.join(site, slug, 'thanks', 'index.html'))) fail.push('a sale page needs thanks/index.html (where the buyer lands after paying)');

@@ -19,5 +19,7 @@
 .buy-go { height: 56px; border: 0; border-radius: 999px; background: #15140f; color: #f7f6f2; font: 800 18px/1 'Heebo', system-ui, sans-serif; cursor: pointer; text-decoration: none; display: grid; place-items: center; }
 .buy-go:hover { background: #2e2c25; color: #f7f6f2; }
 .buy-go[disabled] { opacity: .6; cursor: default; }
+.buy-why { margin: 0; font-size: 13px; color: #6b6858; line-height: 1.5; }
+.buy-why a, .buy-terms a { color: inherit; }
 .buy-note { margin: 0; text-align: center; font-size: 13px; color: #6b6858; line-height: 1.45; }
 .buy [hidden] { display: none !important; }
