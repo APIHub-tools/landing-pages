@@ -10,5 +10,9 @@ window.LP_CONFIG = {
 
   // Analytics: the same public ids as apihub.co.il. Empty string = off.
   ga4: 'G-CPM7N8ME86',
-  metaPixel: '131445624160647'
+  metaPixel: '131445624160647',
+
+  // Payments on sale pages (the course). `endpoint` is the address of the pay service (see pay/ and the README).
+  // Empty = the buy buttons say that registration opens soon and take no details.
+  pay: { endpoint: '' }
 };

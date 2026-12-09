@@ -39,8 +39,14 @@ for (const slug of pages) {
   if (!new RegExp(`data-page="${slug}"`).test(html)) fail.push(`body data-page is not "${slug}"`);
   const h1 = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim());
   if (h1.length !== 1) fail.push(`${h1.length} <h1> (want 1)`);
-  else if (h1[0].length > 34) fail.push(`h1 is ${h1[0].length} chars (keep ≤ 34 so it fits 2 lines on a phone)`);
-  for (const need of ['data-hero-cta', 'data-final-cta', 'class="sticky-cta"', 'data-cta="signup"', '../assets/lp.js', '../assets/config.js']) if (!html.includes(need)) fail.push(`missing ${need}`);
+  // A sale page (data-product on <body>) takes payment instead of sending to signup: its own design, its own needs.
+  const sale = /<body[^>]* data-product="/.test(html);
+  if (h1.length === 1 && !sale && h1[0].length > 34) fail.push(`h1 is ${h1[0].length} chars (keep ≤ 34 so it fits 2 lines on a phone)`);
+  const needs = sale
+    ? ['data-product-name="', 'data-price="', 'data-cta="buy"', '../assets/pay.js', '../assets/pay.css', '../assets/lp.js', '../assets/config.js']
+    : ['data-hero-cta', 'data-final-cta', 'class="sticky-cta"', 'data-cta="signup"', '../assets/lp.js', '../assets/config.js'];
+  for (const need of needs) if (!html.includes(need)) fail.push(`missing ${need}`);
+  if (sale && !fs.existsSync(path.join(site, slug, 'thanks', 'index.html'))) fail.push('a sale page needs thanks/index.html (where the buyer lands after paying)');
   for (const m of html.matchAll(/href="\.\.\/([a-z0-9-]+)\/"/g)) if (!fs.existsSync(path.join(site, m[1], 'index.html'))) fail.push(`link to ../${m[1]}/ has no page`);
   if (/TODO|lorem/i.test(html)) fail.push('TODO or lorem left in the text');
   fail.push(...ogFails(html));

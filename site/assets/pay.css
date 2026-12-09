@@ -1,0 +1,23 @@
+/* The order dialog that assets/pay.js opens on sale pages (a page with data-product on <body>). */
+.buy { border: 0; padding: 0; border-radius: 20px; background: #fff; color: #15140f; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; box-shadow: 0 30px 80px -20px rgba(0, 0, 0, .55); font-family: 'Heebo', system-ui, sans-serif; text-align: right; }
+.buy::backdrop { background: rgba(21, 20, 15, .62); }
+.buy-in { position: relative; padding: 26px 24px 22px; display: grid; gap: 14px; }
+.buy h2 { margin: 0; padding-inline-end: 36px; font-size: 24px !important; font-weight: 900; letter-spacing: -.02em; line-height: 1.2; }
+.buy-x { position: absolute; top: 14px; inset-inline-end: 14px; width: 40px; height: 40px; border: 0; border-radius: 50%; background: #f7f6f2; color: #15140f; font: 400 24px/1 system-ui, sans-serif; cursor: pointer; }
+.buy-x:hover { background: #e6e3da; }
+.buy-sum { margin: 0; padding: 14px 16px; border-radius: 14px; background: #f7f6f2; display: grid; gap: 2px; font-size: 15px; color: #4d4a40; }
+.buy-sum b { color: #15140f; font-size: 16px; }
+.buy-sum .buy-price b { font-size: 20px; font-weight: 900; }
+.buy label { display: grid; gap: 6px; font-size: 14px; font-weight: 700; }
+.buy input:not([type=checkbox]) { height: 50px; padding: 0 14px; border: 1px solid #d9d5c8; border-radius: 12px; background: #fff; color: #15140f; font: 400 16px/1 'Heebo', system-ui, sans-serif; width: 100%; }
+.buy input[dir=ltr] { text-align: left; }
+.buy input:focus-visible, .buy button:focus-visible, .buy a:focus-visible { outline: 3px solid #15140f; outline-offset: 2px; }
+.buy input:not([type=checkbox]):focus-visible { outline-width: 2px; outline-offset: 0; border-color: #15140f; }
+.buy label.buy-terms { grid-template-columns: 22px 1fr; align-items: start; gap: 10px; font-weight: 400; color: #4d4a40; line-height: 1.45; }
+.buy-terms input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: #15140f; }
+.buy-err { margin: 0; padding: 10px 14px; border-radius: 12px; background: #fdecec; color: #8a1c1c; font-size: 14px; font-weight: 600; }
+.buy-go { height: 56px; border: 0; border-radius: 999px; background: #15140f; color: #f7f6f2; font: 800 18px/1 'Heebo', system-ui, sans-serif; cursor: pointer; text-decoration: none; display: grid; place-items: center; }
+.buy-go:hover { background: #2e2c25; color: #f7f6f2; }
+.buy-go[disabled] { opacity: .6; cursor: default; }
+.buy-note { margin: 0; text-align: center; font-size: 13px; color: #6b6858; line-height: 1.45; }
+.buy [hidden] { display: none !important; }

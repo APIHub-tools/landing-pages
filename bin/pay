@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# The pay service (pay/, a Cloudflare Worker) from one command. First time: cd pay && npm install && npx wrangler login
+#   bin/pay deploy            publish the service; writes its address into site/assets/config.js
+#   bin/pay status            is it up, and in which mode (test | live)
+#   bin/pay password          set a new password for the buyers list (<address>/admin) and print it once
+#   bin/pay links <file.json> what a buyer gets after paying: {"course-sites":[{"label":"…","url":"https://…"}]}
+#                             (kept as a secret of the service; keep the file OUTSIDE this public repo)
+#   bin/pay live              connect the company's SUMIT account and start charging real cards
+#   bin/pay test              back to test mode (no card is charged)
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+here="$PWD"
+cd "$root/pay"
+config="$root/site/assets/config.js"
+wr() { npx --no-install wrangler "$@"; }
+address() { sed -n "s/.*pay: { endpoint: '\([^']*\)' }.*/\1/p" "$config"; }
+mode() { sed -i '' "s/\"PAY_MODE\": \"[a-z]*\"/\"PAY_MODE\": \"$1\"/" wrangler.jsonc; grep -q "\"PAY_MODE\": \"$1\"" wrangler.jsonc || { echo "could not set PAY_MODE in pay/wrangler.jsonc"; exit 1; }; }
+publish() {
+  local out url
+  out="$(wr deploy 2>&1)" || { echo "$out" | tail -20; exit 1; }
+  url="$(echo "$out" | grep -o 'https://[a-z0-9.-]*\.workers\.dev' | head -1)"
+  [ -n "$url" ] || { echo "$out" | tail -20; echo "deployed, but no workers.dev address was printed"; exit 1; }
+  if [ "$(address)" != "$url" ]; then
+    sed -i '' "s|pay: { endpoint: '[^']*' }|pay: { endpoint: '$url' }|" "$config"
+    echo "wrote the address into site/assets/config.js: commit and push to make the pages use it"
+  fi
+  echo "$url  $(curl -s -m 20 "$url/" || echo 'no answer yet')"
+}
+
+case "${1:-}" in
+  deploy) publish ;;
+  status) a="$(address)"; [ -n "$a" ] || { echo "no address in site/assets/config.js yet (run: bin/pay deploy)"; exit 1; }; echo "$a  $(curl -s -m 20 "$a/")" ;;
+  password)
+    p="$(openssl rand -base64 18 | tr '+/' '-_')"
+    printf '%s' "$p" | wr secret put ADMIN_PASSWORD >/dev/null
+    echo "buyers list: $(address)/admin   user: admin   password: $p"
+    echo "shown once: save it now. To replace it, run this again." ;;
+  links)
+    f="${2:?usage: bin/pay links <file.json>}"
+    case "$f" in /*) ;; *) f="$here/$f" ;; esac
+    [ -f "$f" ] || { echo "no such file: $f"; exit 1; }
+    case "$(cd "$(dirname "$f")" && pwd -P)/" in "$(cd "$root" && pwd -P)"/*) echo "keep that file outside this public repo"; exit 1 ;; esac
+    # checked in full before anything is sent to the service
+    json="$(node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); for (const [k,v] of Object.entries(d)) for (const l of v) if (!l.label || !/^https:\/\//.test(l.url)) { console.error("bad link in "+k+": every entry needs a label and an https url"); process.exit(1) } process.stdout.write(JSON.stringify(d))' "$f")"
+    printf '%s' "$json" | wr secret put DELIVERY >/dev/null
+    echo "links saved" ;;
+  live)
+    # The keys go from the main site's server straight into the service's secrets: never printed, never on disk.
+    for k in SUMIT_COMPANY_ID SUMIT_API_KEY; do
+      v="$(ssh -o ConnectTimeout=20 apihub-prod "sed -n 's/^$k=//p' /opt/apihub/.env | tail -1 | tr -d '\"'")"
+      [ -n "$v" ] || { echo "$k was not found on the server"; exit 1; }
+      printf '%s' "$v" | wr secret put "$k" >/dev/null
+      echo "set $k"
+    done
+    mode live; publish
+    echo "LIVE: real cards are charged now. Commit pay/wrangler.jsonc so the next deploy stays live." ;;
+  test) mode test; publish; echo "TEST: no card is charged. Commit pay/wrangler.jsonc." ;;
+  *) sed -n '2,10p' "$root/bin/pay" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac
