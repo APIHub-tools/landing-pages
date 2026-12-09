@@ -8,15 +8,34 @@
   // so the main site's analytics credits the right ad.
   var PASS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid', 'ttclid', 'ref', 'coupon'];
 
+  // A click id without UTM tags (an untagged ad or post) already tells analytics where the visitor came from:
+  // adding utm_source=lp on top would credit the landing page instead.
+  var clickOnly = !qs.get('utm_source') && ['fbclid', 'gclid', 'ttclid'].some(function (k) { return qs.get(k); });
+
   function signupHref(cta) {
     var u = new URL(C.signupUrl || 'https://apihub.co.il');
     PASS.forEach(function (k) { if (qs.get(k)) u.searchParams.set(k, qs.get(k)); });
-    if (!u.searchParams.get('utm_source')) u.searchParams.set('utm_source', 'lp');
-    if (!u.searchParams.get('utm_campaign')) u.searchParams.set('utm_campaign', page);
+    if (!clickOnly) {
+      if (!u.searchParams.get('utm_source')) {
+        u.searchParams.set('utm_source', 'lp');
+        if (!u.searchParams.get('utm_medium')) u.searchParams.set('utm_medium', 'landing');
+      }
+      if (!u.searchParams.get('utm_campaign')) u.searchParams.set('utm_campaign', page);
+    }
     u.searchParams.set('lp', page);
     if (cta) u.searchParams.set('lp_cta', cta);
     return u.toString();
   }
+
+  // Moving to another landing page keeps the tags the visitor arrived with.
+  var carry = PASS.filter(function (k) { return qs.get(k); });
+  if (carry.length) document.querySelectorAll('a[href^="../"]').forEach(function (a) {
+    var h = a.getAttribute('href');
+    if (!/^\.\.\/[a-z0-9-]+\/(\?|$)/.test(h)) return;
+    var i = h.indexOf('?'), p = new URLSearchParams(i < 0 ? '' : h.slice(i + 1));
+    carry.forEach(function (k) { if (!p.has(k)) p.set(k, qs.get(k)); });
+    a.setAttribute('href', (i < 0 ? h : h.slice(0, i)) + '?' + p.toString());
+  });
 
   function waHref(text) {
     var t = text || C.whatsappText || '';

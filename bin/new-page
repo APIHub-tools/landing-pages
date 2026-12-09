@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 [ -e "site/$slug" ] && { echo "site/$slug already exists"; exit 1; }
 [ -f "site/$from/index.html" ] || { echo "no page site/$from"; exit 1; }
 mkdir -p "site/$slug"
-sed "s/data-page=\"$from\"/data-page=\"$slug\"/" "site/$from/index.html" > "site/$slug/index.html"
+sed -e "s/data-page=\"$from\"/data-page=\"$slug\"/" -e "s#/landing-pages/$from/#/landing-pages/$slug/#" -e "s#assets/og/$from\.jpg#assets/og/$slug.jpg#" "site/$from/index.html" > "site/$slug/index.html"
+# the share picture starts as the source page's; replace site/assets/og/$slug.jpg (1200x630, ≤ 300 KB) when the text changes
+[ -f "site/assets/og/$from.jpg" ] && cp "site/assets/og/$from.jpg" "site/assets/og/$slug.jpg"
 # add it to the directory page
 SLUG="$slug" NAME="$name" node -e '
 const fs=require("fs"), f="site/index.html"; let s=fs.readFileSync(f,"utf8");

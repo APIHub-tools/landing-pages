@@ -4,6 +4,34 @@ const fs = require('fs'), path = require('path');
 const site = path.join(__dirname, '..', 'site');
 const pages = fs.readdirSync(site).filter(d => fs.existsSync(path.join(site, d, 'index.html')));
 let bad = 0;
+
+// The share picture (og:image): an absolute https address under assets/og/, the file there, at most 300 KB
+// (WhatsApp shows no preview above that) and 1200x630, read from the PNG or JPEG header.
+function ogFails(html) {
+  const m = html.match(/<meta property="og:image" content="([^"]*)">/);
+  if (!m) return ['missing og:image (a 1200x630 picture for WhatsApp and Facebook previews)'];
+  const u = m[1].match(/^https:\/\/[^/]+\/(?:[^/]+\/)*assets\/og\/([a-z0-9-]+\.(?:jpg|png))$/);
+  if (!u) return [`og:image must be an absolute https address under assets/og/: ${m[1]}`];
+  const file = path.join(site, 'assets', 'og', u[1]);
+  if (!fs.existsSync(file)) return [`og:image file site/assets/og/${u[1]} is missing`];
+  const b = fs.readFileSync(file), fail = [];
+  if (b.length > 300 * 1024) fail.push(`og:image is ${Math.round(b.length / 1024)} KB (keep ≤ 300 KB or WhatsApp shows no picture)`);
+  const d = imageSize(b);
+  if (!d || d.w !== 1200 || d.h !== 630) fail.push(`og:image is ${d ? d.w + 'x' + d.h : 'not a PNG or JPEG'} (want 1200x630)`);
+  return fail;
+}
+function imageSize(b) {
+  if (b.length < 24) return null;
+  if (b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
+  if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+  for (let i = 2; i + 9 < b.length;) {
+    if (b[i] !== 0xff) return null;
+    const mk = b[i + 1];
+    if (mk >= 0xc0 && mk <= 0xcf && mk !== 0xc4 && mk !== 0xc8 && mk !== 0xcc) return { h: b.readUInt16BE(i + 5), w: b.readUInt16BE(i + 7) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
 for (const slug of pages) {
   const html = fs.readFileSync(path.join(site, slug, 'index.html'), 'utf8');
   const fail = [];
@@ -15,7 +43,14 @@ for (const slug of pages) {
   for (const need of ['data-hero-cta', 'data-final-cta', 'class="sticky-cta"', 'data-cta="signup"', '../assets/lp.js', '../assets/config.js']) if (!html.includes(need)) fail.push(`missing ${need}`);
   for (const m of html.matchAll(/href="\.\.\/([a-z0-9-]+)\/"/g)) if (!fs.existsSync(path.join(site, m[1], 'index.html'))) fail.push(`link to ../${m[1]}/ has no page`);
   if (/TODO|lorem/i.test(html)) fail.push('TODO or lorem left in the text');
+  fail.push(...ogFails(html));
   console.log(`${fail.length ? '✗' : '✓'} ${slug}${fail.length ? '\n   - ' + fail.join('\n   - ') : ''}`);
+  bad += fail.length ? 1 : 0;
+}
+// The list page (site/index.html) is shared too: same picture rules.
+{
+  const fail = ogFails(fs.readFileSync(path.join(site, 'index.html'), 'utf8'));
+  console.log(`${fail.length ? '✗' : '✓'} (list page)${fail.length ? '\n   - ' + fail.join('\n   - ') : ''}`);
   bad += fail.length ? 1 : 0;
 }
 process.exit(bad ? 1 : 0);
