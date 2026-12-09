@@ -21,6 +21,7 @@ function ogFails(html) {
   return fail;
 }
 function imageSize(b) {
+  if (b.length < 24) return null;
   if (b.readUInt32BE(0) === 0x89504e47) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
   if (b[0] !== 0xff || b[1] !== 0xd8) return null;
   for (let i = 2; i + 9 < b.length;) {
