@@ -1,0 +1,16 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "lp-pay",
+	"main": "src/index.js",
+	"compatibility_date": "2026-04-01",
+	"workers_dev": true,
+	"observability": { "enabled": true },
+	"vars": {
+		"PAY_MODE": "test",
+		"ALLOWED_ORIGINS": "https://apihub-tools.github.io"
+	},
+	// No database_id on purpose: `wrangler deploy` links the D1 database with this
+	// name, creating it on the first deploy. The Worker creates its own table.
+	"d1_databases": [{ "binding": "DB", "database_name": "lp-pay" }]
+	// Secrets (wrangler secret put): SUMIT_COMPANY_ID, SUMIT_API_KEY, ADMIN_PASSWORD, DELIVERY
+}

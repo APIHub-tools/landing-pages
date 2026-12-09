@@ -14,21 +14,30 @@ cd "$root/pay"
 config="$root/site/assets/config.js"
 wr() { npx --no-install wrangler "$@"; }
 address() { sed -n "s/.*pay: { endpoint: '\([^']*\)' }.*/\1/p" "$config"; }
-mode() { sed -i '' "s/\"PAY_MODE\": \"[a-z]*\"/\"PAY_MODE\": \"$1\"/" wrangler.jsonc; grep -q "\"PAY_MODE\": \"$1\"" wrangler.jsonc || { echo "could not set PAY_MODE in pay/wrangler.jsonc"; exit 1; }; }
+filemode() { sed -n 's/.*"PAY_MODE": "\([a-z]*\)".*/\1/p' wrangler.jsonc; }
+running() { local a; a="$(address)"; [ -n "$a" ] && curl -s -m 20 "$a/" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p' || true; }
+# sed -i.bak works on both macOS and Linux
+mode() { sed -i.bak "s/\"PAY_MODE\": \"[a-z]*\"/\"PAY_MODE\": \"$1\"/" wrangler.jsonc && rm -f wrangler.jsonc.bak; [ "$(filemode)" = "$1" ] || { echo "could not set PAY_MODE in pay/wrangler.jsonc"; exit 1; }; }
 publish() {
   local out url
   out="$(wr deploy 2>&1)" || { echo "$out" | tail -20; exit 1; }
-  url="$(echo "$out" | grep -o 'https://[a-z0-9.-]*\.workers\.dev' | head -1)"
+  url="$(echo "$out" | grep -o 'https://[a-z0-9.-]*\.workers\.dev' | head -1 || true)"
   [ -n "$url" ] || { echo "$out" | tail -20; echo "deployed, but no workers.dev address was printed"; exit 1; }
   if [ "$(address)" != "$url" ]; then
-    sed -i '' "s|pay: { endpoint: '[^']*' }|pay: { endpoint: '$url' }|" "$config"
+    sed -i.bak "s|pay: { endpoint: '[^']*' }|pay: { endpoint: '$url' }|" "$config" && rm -f "$config.bak"
     echo "wrote the address into site/assets/config.js: commit and push to make the pages use it"
   fi
   echo "$url  $(curl -s -m 20 "$url/" || echo 'no answer yet')"
 }
 
 case "${1:-}" in
-  deploy) publish ;;
+  deploy)
+    # A plain deploy never changes the mode: a stale checkout must not turn a live service back to test (or the reverse).
+    r="$(running)"
+    if [ -n "$r" ] && [ "$r" != "$(filemode)" ]; then
+      echo "the service runs in $r mode but pay/wrangler.jsonc says $(filemode): pull the latest commit, or switch on purpose with bin/pay live | bin/pay test"; exit 1
+    fi
+    publish ;;
   status) a="$(address)"; [ -n "$a" ] || { echo "no address in site/assets/config.js yet (run: bin/pay deploy)"; exit 1; }; echo "$a  $(curl -s -m 20 "$a/")" ;;
   password)
     p="$(openssl rand -base64 18 | tr '+/' '-_')"

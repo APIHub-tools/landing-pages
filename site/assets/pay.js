@@ -58,6 +58,17 @@
     d.addEventListener('click', function (e) { if (e.target === d) d.close(); });   // a click on the backdrop
     body.appendChild(d);
 
+    // Where the visitor came from. Kept for the tab, because coming back from the payment page drops the tags.
+    function source() {
+      var u = {};
+      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'ref'].forEach(function (k) { if (qs.get(k)) u[k] = qs.get(k); });
+      try {
+        if (Object.keys(u).length) sessionStorage.setItem('lp_source', JSON.stringify(u));
+        else u = JSON.parse(sessionStorage.getItem('lp_source') || '{}');
+      } catch (e) { }
+      return u;
+    }
+    source();
     var form = d.querySelector('form'), err = d.querySelector('.buy-err'), go = d.querySelector('button.buy-go');
     var field = function (k) { return form.elements.namedItem(k); };   // form.name would be ambiguous with the form's own attribute
     function say(code) { err.textContent = ERR[code] || ERR.other; err.hidden = false; }
@@ -65,7 +76,7 @@
     function open(where) {
       if (form) { try { var s = JSON.parse(sessionStorage.getItem('lp_buyer') || '{}'); ['name', 'email', 'phone'].forEach(function (k) { if (s[k] && !field(k).value) field(k).value = s[k]; }); } catch (e) { } }
       d.showModal();
-      if (form) track('begin_checkout', 'InitiateCheckout', Object.assign({ where: where }, what));
+      if (form && where !== 'cancel') track('begin_checkout', 'InitiateCheckout', Object.assign({ where: where }, what));
     }
     document.querySelectorAll('[data-cta="buy"]').forEach(function (a) {
       a.addEventListener('click', function (e) { e.preventDefault(); open(a.getAttribute('data-where') || ''); });
@@ -81,8 +92,7 @@
         if (v.phone.replace(/\D/g, '').length < 9) return say('phone');
         if (!field('terms').checked) return say('terms');
         try { sessionStorage.setItem('lp_buyer', JSON.stringify(v)); } catch (x) { }
-        var utm = {};
-        ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'ref'].forEach(function (k) { if (qs.get(k)) utm[k] = qs.get(k); });
+        var utm = source();
         busy(true);
         fetch(api + '/checkout', {
           method: 'POST', headers: { 'content-type': 'application/json' },
@@ -95,7 +105,12 @@
       });
       // Back from the payment page (browser back, or the provider's cancel link): the form is usable again.
       window.addEventListener('pageshow', function () { busy(false); });
-      if (qs.get('pay') === 'cancel') { open('cancel'); err.textContent = 'התשלום לא הושלם. אפשר לנסות שוב.'; err.hidden = false; }
+      if (qs.get('pay') === 'cancel') {
+        open('cancel'); err.textContent = 'התשלום לא הושלם. אפשר לנסות שוב.'; err.hidden = false;
+        // once: a refresh or a shared link must not open with this note again
+        var rest = new URLSearchParams(location.search); rest.delete('pay');
+        history.replaceState(null, '', location.pathname + (rest.toString() ? '?' + rest : ''));
+      }
     }
   }
 
@@ -106,10 +121,10 @@
     var k = {}; try { k = JSON.parse(sessionStorage.getItem('lp_order') || '{}'); } catch (e) { }
     var o = qs.get('o') || k.o || '', t = qs.get('t') || k.t || '', tries = 0;
     var show = function (state) { box.querySelectorAll('[data-state]').forEach(function (b) { b.hidden = b.getAttribute('data-state') !== state; }); };
+    box.querySelectorAll('[data-order]').forEach(function (el) { el.textContent = o.slice(0, 8).toUpperCase(); });
     var ask = function () {
       fetch(api + '/order?o=' + encodeURIComponent(o) + '&t=' + encodeURIComponent(t)).then(function (r) { return r.json(); }).then(function (j) {
         if (!j.ok) return show('unknown');
-        box.querySelectorAll('[data-order]').forEach(function (el) { el.textContent = o.slice(0, 8).toUpperCase(); });
         box.querySelectorAll('[data-test]').forEach(function (el) { el.hidden = !j.test; });
         if (j.status === 'pending' && ++tries < 10) return setTimeout(ask, 3000);   // the provider's confirmation can lag the redirect
         if (j.status === 'paid') {
@@ -117,11 +132,14 @@
           var list = box.querySelector('[data-links]');
           links.forEach(function (l) { var a = document.createElement('a'); a.className = 't-btn'; a.target = '_blank'; a.rel = 'noopener'; a.href = l.url; a.textContent = l.label; list.appendChild(a); });
           box.querySelectorAll('[data-no-links]').forEach(function (el) { el.hidden = links.length > 0; });
-          var key = 'lp_paid_' + o;
-          if (!j.test && !localStorage.getItem(key)) {   // count the purchase once, also after a refresh
-            localStorage.setItem(key, '1');
-            track('purchase', 'Purchase', { lp: page, transaction_id: o, currency: 'ILS', value: j.amount, items: [{ item_id: j.product.id, item_name: j.product.name, price: j.amount }] });
-          }
+          // Count the purchase once, also after a refresh. Storage may be blocked: the buyer still sees the result.
+          try {
+            var key = 'lp_paid_' + o;
+            if (!j.test && !localStorage.getItem(key)) {
+              localStorage.setItem(key, '1');
+              track('purchase', 'Purchase', { lp: page, transaction_id: o, currency: 'ILS', value: j.amount, items: [{ item_id: j.product.id, item_name: j.product.name, price: j.amount }] });
+            }
+          } catch (e) { }
         }
         show(j.status);
       }).catch(function () { show('pending'); });

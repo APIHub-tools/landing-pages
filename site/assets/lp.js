@@ -52,7 +52,7 @@
       else { a.hidden = true; return; }
       a.target = '_blank'; a.rel = 'noopener';
     }
-    a.addEventListener('click', function () { track(kind, where); });
+    if (kind !== 'buy') a.addEventListener('click', function () { track(kind, where); });   // buy buttons report through pay.js
   });
 
   // Analytics: loaded only when an id is set in config.js.

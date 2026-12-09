@@ -1,0 +1,13 @@
+{
+  "name": "lp-pay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "dev": "wrangler dev --port 8788 --var PAY_MODE:test --var ALLOWED_ORIGINS:http://127.0.0.1:8787,http://localhost:8787",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "4.86.0"
+  }
+}

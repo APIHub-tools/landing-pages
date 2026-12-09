@@ -1,0 +1,56 @@
+// SUMIT client: the two calls this service makes. Answers { data } or { error }.
+
+async function call(env, path, body) {
+  const CompanyID = Number(env.SUMIT_COMPANY_ID);
+  if (!CompanyID || !env.SUMIT_API_KEY) return { error: 'not_configured' };
+  const base = (env.SUMIT_BASE_URL || 'https://api.sumit.co.il').replace(/\/+$/, '');
+  try {
+    const res = await fetch(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ Credentials: { CompanyID, APIKey: env.SUMIT_API_KEY }, ...body }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const answer = await res.json();
+    const ok = answer.Status === 0 || String(answer.Status).startsWith('Success');
+    if (ok) return { data: answer.Data };
+    return { error: String(answer.UserErrorMessage || answer.TechnicalErrorDetails || `status ${answer.Status}`).slice(0, 300) };
+  } catch (e) {
+    return { error: `sumit: ${e.message}`.slice(0, 300) };
+  }
+}
+
+// Opens a hosted payment page for one order; data.RedirectURL is where the buyer pays.
+export function beginRedirect(env, { order, product, returnUrl, cancelUrl, ipnUrl }) {
+  return call(env, '/billing/payments/beginredirect/', {
+    // SearchMode 1 = None: always a new customer card, never touches an existing one.
+    Customer: { Name: order.name, EmailAddress: order.email, Phone: order.phone, SearchMode: 1 },
+    Items: [
+      {
+        Item: { Name: product.name, Description: null, ExternalIdentifier: order.product },
+        Quantity: 1,
+        UnitPrice: order.amount / 100,
+        Currency: 0,
+        Description: null,
+      },
+    ],
+    Currency: 0,
+    VATIncluded: true,
+    DocumentType: 1,
+    DraftDocument: false,
+    MaximumPayments: 1,
+    RedirectURL: returnUrl,
+    CancelRedirectURL: cancelUrl,
+    IPNURL: ipnUrl,
+    ExternalIdentifier: order.id,
+    ExpirationHours: 2,
+    Language: 0,
+    DocumentLanguage: 0,
+    DocumentDescription: `${product.name} · ${order.id}`,
+    UpdateCustomerOnSuccess: true,
+    PreventSavingPaymentMethod: true,
+  });
+}
+
+// data.Payment is the payment as SUMIT knows it.
+export const getPayment = (env, PaymentID) => call(env, '/billing/payments/get/', { PaymentID });

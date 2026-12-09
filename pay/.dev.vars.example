@@ -1,0 +1,7 @@
+# Copy to .dev.vars (git-ignored) for `npm run dev`. Never commit real values.
+ADMIN_PASSWORD=choose-a-local-password
+
+# Only needed to try PAY_MODE=live locally:
+# SUMIT_COMPANY_ID=
+# SUMIT_API_KEY=
+# DELIVERY={"course-sites":[{"label":"...","url":"https://..."}]}
