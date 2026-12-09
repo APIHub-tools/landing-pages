@@ -23,20 +23,46 @@ const SCHEMA = [
     paid_at TEXT,
     provider_payment_id TEXT,
     document_id TEXT,
-    failure_reason TEXT,
-    seen_payment_id TEXT
+    failure_reason TEXT
   )`,
   'CREATE INDEX IF NOT EXISTS orders_created_at ON orders (created_at)',
+  // Payments SUMIT took that no order accepted. The owner refunds them by hand in SUMIT.
+  `CREATE TABLE IF NOT EXISTS refunds_due (
+    payment_id TEXT PRIMARY KEY,
+    order_id TEXT NOT NULL,
+    amount INTEGER,
+    currency TEXT,
+    document_id TEXT,
+    reason TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    refunded_at TEXT
+  )`,
+  // Payment ids a buyer came back with while SUMIT could not be asked about them.
+  `CREATE TABLE IF NOT EXISTS unchecked_payments (
+    order_id TEXT NOT NULL,
+    payment_id TEXT NOT NULL,
+    seen_at TEXT NOT NULL,
+    tried_at TEXT NOT NULL,
+    PRIMARY KEY (order_id, payment_id)
+  )`,
 ];
 const UTM_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid', 'gclid', 'ttclid', 'ref'];
 const PAYMENT_ID_KEYS = ['OG-PaymentID', 'PaymentID', 'Payment.ID', 'Data.Payment.ID'];
 const RATE_LIMIT = 30; // unpaid orders from one IP inside the window; buyers who paid do not count
 const RATE_WINDOW_MS = 10 * 60 * 1000;
+const ORDERS_PER_10_MIN = 300; // unpaid orders from everyone together inside the window, unless the var of this name says otherwise
+const CAP_SHARE = 3; // of one address's unpaid orders, this many count towards that total
+const UNCHECKED_PER_ORDER = 5;
+const RECHECKS_PER_DAY = 10; // each may wait for SUMIT's timeout
+const DAY_MS = 24 * 60 * 60 * 1000;
+const KEEP_UNPAID_DAYS = 30; // test orders and orders nobody paid
+const KEEP_DETAILS_DAYS = 7 * 365; // a buyer's name, email and phone
 const UNPAID = "status IN ('pending', 'failed')";
 
 let schemaReady; // once per isolate
 
 const payMode = (env) => (env.PAY_MODE === 'live' ? 'live' : 'test');
+const orderCap = (env) => (Number(env.ORDERS_PER_10_MIN) > 0 ? Number(env.ORDERS_PER_10_MIN) : ORDERS_PER_10_MIN);
 const allowedOrigins = (env) => (env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const randomHex = (bytes) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
 const thanksUrl = (order) => `${order.back}thanks/?o=${order.id}&t=${order.token}`;
@@ -47,6 +73,17 @@ function normalizePhone(value) {
   if (typeof value !== 'string') return null;
   const digits = value.replace(/[^\d+]/g, '').replace(/^\+?9720?/, '0'); // spaces, dashes, brackets, dots, direction marks
   return /^0(?:[23489]|[57]\d)\d{7}$/.test(digits) ? digits : null;
+}
+
+// One buyer's address for the limits: an IPv4 address, or the /64 network of an IPv6 one
+// (a home line or a phone holds a whole /64).
+function network(ip) {
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.toLowerCase().split('::');
+  const start = head ? head.split(':') : [];
+  const end = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? start : [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end];
+  return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':');
 }
 
 // The page to return to: an allowed origin, a path ending in "/", no query or hash.
@@ -89,11 +126,21 @@ async function checkout(request, env, url, cors) {
   }
 
   const now = Date.now();
-  const ipHash = hex(await sha256(request.headers.get('CF-Connecting-IP') || ''));
-  const recent = await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE ip_hash = ? AND created_at > ? AND ${UNPAID}`)
-    .bind(ipHash, new Date(now - RATE_WINDOW_MS).toISOString())
+  const ipHash = hex(await sha256(network(request.headers.get('CF-Connecting-IP') || '')));
+  const since = new Date(now - RATE_WINDOW_MS).toISOString();
+  const mine = await env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE ip_hash = ? AND created_at > ? AND ${UNPAID}`).bind(ipHash, since).first('n');
+  if (mine >= RATE_LIMIT) return fail('rate', 429);
+  // One address is limited above; this stops a flood that comes from many addresses. An address counts
+  // for a few orders at most, so that one of them cannot use up everyone's room.
+  const total = await env.DB.prepare(
+    `SELECT COALESCE(SUM(MIN(n, ${CAP_SHARE})), 0) AS n FROM (SELECT COUNT(*) AS n FROM orders WHERE created_at > ? AND ${UNPAID} GROUP BY ip_hash)`,
+  )
+    .bind(since)
     .first('n');
-  if (recent >= RATE_LIMIT) return fail('rate', 429);
+  if (total >= orderCap(env)) {
+    console.error(`order cap reached: ${total} unpaid orders in ten minutes`);
+    return fail('busy', 429);
+  }
 
   const utm = {};
   for (const key of UTM_KEYS) {
@@ -139,37 +186,81 @@ async function checkout(request, env, url, cors) {
   return json({ ok: true, url: begun.data.RedirectURL }, 200, cors);
 }
 
-// Checks a SUMIT payment against the order and marks the order paid or failed.
+// A payment SUMIT took and no order accepted is kept for the owner to refund by hand. Once per payment;
+// a row that only said "SUMIT did not confirm it" is replaced by what SUMIT says now.
+async function refundDue(env, order, payment, paymentId, reason) {
+  const amount = Number(payment.Amount ?? NaN);
+  const { meta } = await env.DB.prepare(
+    `INSERT INTO refunds_due (payment_id, order_id, amount, currency, document_id, reason, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (payment_id) DO UPDATE SET amount = excluded.amount, currency = excluded.currency, document_id = excluded.document_id, reason = excluded.reason
+     WHERE refunds_due.reason = 'unchecked'`,
+  )
+    .bind(
+      paymentId, order.id, Number.isFinite(amount) ? Math.round(amount * 100) : null, payment.Currency == null ? null : String(payment.Currency),
+      payment.DocumentID == null ? null : String(payment.DocumentID), reason, new Date().toISOString(),
+    )
+    .run();
+  if (meta.changes) console.error(`refund due: SUMIT payment ${paymentId} on order ${order.id} (${reason})`);
+}
+
+// Checks a SUMIT payment against the order and marks the order paid or failed. A valid payment
+// that does not become the order's payment goes to the refund list.
 // Answers the order's status afterwards, or null when the payment could not be checked.
 async function confirm(env, order, paymentId) {
-  if (order.status === 'paid') return 'paid';
-  // Without a payment id in this request, the one reported earlier (when SUMIT did not answer) is tried again.
-  if (!/^\d{1,15}$/.test(paymentId ?? '')) paymentId = order.seen_payment_id;
-  if (!paymentId) return null;
-  const payment = (await getPayment(env, Number(paymentId))).data?.Payment;
+  const paid = order.status === 'paid';
+  const same = paid ? 'paid' : null; // nothing learned
+  // A test order has no SUMIT payment, and the payment an order was paid with needs no second look.
+  if (order.mode !== 'live' || !/^\d{1,15}$/.test(paymentId ?? '') || (paid && paymentId === order.provider_payment_id)) return same;
+  const answer = await getPayment(env, Number(paymentId));
+  if (answer.unasked) {
+    // SUMIT gave no answer. Keep the id: /order and the daily run ask again, so a payment is never lost.
+    const now = new Date().toISOString();
+    const [tried, kept] = await env.DB.batch([
+      env.DB.prepare('UPDATE unchecked_payments SET tried_at = ? WHERE order_id = ? AND payment_id = ?').bind(now, order.id, paymentId),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO unchecked_payments (order_id, payment_id, seen_at, tried_at)
+         SELECT ?1, ?2, ?3, ?3 WHERE (SELECT COUNT(*) FROM unchecked_payments WHERE order_id = ?1) < ${UNCHECKED_PER_ORDER}`,
+      ).bind(order.id, paymentId, now),
+    ]);
+    if (!tried.meta.changes && !kept.meta.changes) console.error(`payment ${paymentId} on order ${order.id} was not kept for a later check: the order already holds ${UNCHECKED_PER_ORDER}`);
+    return same;
+  }
+  await env.DB.prepare('DELETE FROM unchecked_payments WHERE order_id = ? AND payment_id = ?').bind(order.id, paymentId).run();
+  const payment = answer.data?.Payment;
   if (!payment) {
-    // SUMIT did not answer for it. Remember the id: /order asks again, so a paid order does not stay open.
-    await env.DB.prepare(`UPDATE orders SET seen_payment_id = ? WHERE id = ? AND ${UNPAID}`).bind(paymentId, order.id).run();
-    return null;
+    // SUMIT knows no such payment (or refused the question: the log shows which).
+    if (answer.error) console.error(`SUMIT gave no payment ${paymentId} for order ${order.id}: ${answer.error}`);
+    return same;
   }
   // The payment id in the URL is attacker-controlled: only SUMIT's own record ties it to this order.
-  if (payment.ExternalIdentifier !== order.id) {
-    await env.DB.prepare('UPDATE orders SET seen_payment_id = NULL WHERE id = ? AND seen_payment_id = ?').bind(order.id, paymentId).run();
-    return order.status;
-  }
+  if (payment.ExternalIdentifier !== order.id) return order.status;
 
+  const id = String(payment.ID ?? paymentId);
+  const valid = payment.ValidPayment === true;
   let reason = null;
-  if (payment.ValidPayment !== true) reason = `payment ${paymentId}: not valid`;
+  if (!valid) reason = `payment ${paymentId}: not valid`;
   else if (!(Math.abs(payment.Amount - order.amount / 100) <= 0.05)) reason = `payment ${paymentId}: amount ${payment.Amount}`;
   else if (![0, '0', 'ILS', null, undefined].includes(payment.Currency)) reason = `payment ${paymentId}: currency ${payment.Currency}`;
 
-  // One winner between the redirect and the IPN; a paid order is never touched again.
-  const update = reason
-    ? env.DB.prepare(`UPDATE orders SET status = 'failed', failure_reason = ? WHERE id = ? AND ${UNPAID}`).bind(reason, order.id)
-    : env.DB.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, provider_payment_id = ?, document_id = ? WHERE id = ? AND ${UNPAID}`)
-        .bind(new Date().toISOString(), String(payment.ID ?? paymentId), payment.DocumentID == null ? null : String(payment.DocumentID), order.id);
-  const { meta } = await update.run();
-  return reason && meta.changes ? 'failed' : 'paid';
+  if (!paid) {
+    // One winner between the redirect and the IPN; a paid order is never touched again.
+    const update = reason
+      ? env.DB.prepare(`UPDATE orders SET status = 'failed', failure_reason = ? WHERE id = ? AND ${UNPAID}`).bind(reason, order.id)
+      : env.DB.prepare(
+          `UPDATE orders SET status = 'paid', paid_at = ?, provider_payment_id = ?, document_id = ? WHERE id = ? AND ${UNPAID}`,
+        ).bind(new Date().toISOString(), id, payment.DocumentID == null ? null : String(payment.DocumentID), order.id);
+    const { meta } = await update.run();
+    if (meta.changes) {
+      if (reason && valid) await refundDue(env, order, payment, id, 'mismatch');
+      // It is the order's own payment now: a note that SUMIT had not confirmed it is out of date.
+      if (!reason) await env.DB.prepare("DELETE FROM refunds_due WHERE payment_id = ? AND reason = 'unchecked'").bind(id).run();
+      return reason ? 'failed' : 'paid';
+    }
+  }
+  // The order is paid, here or by a request that ran at the same moment. Money taken by any other payment goes back.
+  const paidBy = await env.DB.prepare('SELECT provider_payment_id FROM orders WHERE id = ?').bind(order.id).first('provider_payment_id');
+  if (valid && paidBy !== id) await refundDue(env, order, payment, id, 'double');
+  return 'paid';
 }
 
 // SUMIT's success redirect.
@@ -208,9 +299,12 @@ async function ipn(request, env, url) {
 async function orderStatus(env, url, cors) {
   let order = await findOrder(env, url);
   if (!order) return json({ ok: false }, 404, cors ?? {});
-  if (order.status !== 'paid' && order.seen_payment_id) {
-    await confirm(env, order, null);
-    order = await findOrder(env, url);
+  if (order.status !== 'paid') {
+    // Payments SUMIT could not confirm when they were reported are tried again while the buyer waits.
+    // A paid order answers at once; what is left for it is checked by the daily run.
+    const { results } = await env.DB.prepare('SELECT payment_id FROM unchecked_payments WHERE order_id = ?').bind(order.id).all();
+    await Promise.all(results.map(({ payment_id }) => confirm(env, order, payment_id)));
+    if (results.length) order = await findOrder(env, url);
   }
   let links = [];
   if (order.status === 'paid' && order.mode === 'live') {
@@ -271,7 +365,50 @@ button { font: inherit; font-weight: 600; width: 100%; padding: 12px; border: 0;
   return new Response(html, { headers: { ...PRIVATE, 'content-type': 'text/html; charset=utf-8' } });
 }
 
+// Once a day: ask SUMIT again about payments it could not confirm, and forget what there is no reason to keep.
+async function daily(env, now) {
+  const { results } = await env.DB.prepare(
+    // The one that waited longest since its last try goes first, so each gets its turn.
+    `SELECT u.payment_id AS unchecked, o.* FROM unchecked_payments u JOIN orders o ON o.id = u.order_id ORDER BY u.tried_at LIMIT ${RECHECKS_PER_DAY}`,
+  ).all();
+  for (const order of results) {
+    try {
+      await confirm(env, order, order.unchecked);
+    } catch (e) {
+      console.error(`daily re-check of payment ${order.unchecked} on order ${order.id} failed`, e); // the clean-up below still runs
+    }
+  }
+
+  const before = (days) => new Date(now - days * DAY_MS).toISOString();
+  const old = before(KEEP_UNPAID_DAYS);
+  await env.DB.batch([
+    // A payment SUMIT never confirmed goes to the owner's list: a person looks it up in SUMIT.
+    env.DB.prepare("INSERT OR IGNORE INTO refunds_due (payment_id, order_id, reason, seen_at) SELECT payment_id, order_id, 'unchecked', seen_at FROM unchecked_payments WHERE seen_at < ?").bind(old),
+    env.DB.prepare('DELETE FROM unchecked_payments WHERE seen_at < ?').bind(old),
+    // Test orders and orders nobody paid. An order with money still to sort out is kept, so the owner knows whose it is.
+    env.DB.prepare(
+      `DELETE FROM orders WHERE created_at < ? AND (mode = 'test' OR (${UNPAID}
+         AND id NOT IN (SELECT order_id FROM unchecked_payments)
+         AND id NOT IN (SELECT order_id FROM refunds_due WHERE refunded_at IS NULL)))`,
+    ).bind(old),
+    env.DB.prepare("UPDATE orders SET name = '', email = '', phone = '' WHERE created_at < ? AND email != ''").bind(before(KEEP_DETAILS_DAYS)),
+  ]);
+}
+
+async function ready(env) {
+  schemaReady ??= env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql))).catch((e) => {
+    schemaReady = undefined; // try again on the next request
+    throw e;
+  });
+  await schemaReady;
+}
+
 export default {
+  async scheduled(controller, env) {
+    await ready(env);
+    await daily(env, controller.scheduledTime);
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
@@ -288,11 +425,7 @@ export default {
     const route = `${request.method} ${url.pathname}`;
     if (route === 'GET /') return json({ ok: true, mode: payMode(env) });
 
-    schemaReady ??= env.DB.batch(SCHEMA.map((sql) => env.DB.prepare(sql))).catch((e) => {
-      schemaReady = undefined; // try again on the next request
-      throw e;
-    });
-    await schemaReady;
+    await ready(env);
 
     switch (route) {
       case 'POST /checkout':
@@ -309,6 +442,7 @@ export default {
         return testPay(request, env, url);
       case 'GET /admin':
       case 'GET /admin.csv':
+      case 'POST /admin/refunded':
         return admin(request, env, url);
     }
     return json({ ok: false, error: 'not_found' }, 404);

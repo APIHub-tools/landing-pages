@@ -125,3 +125,31 @@ export async function adminTotals(base) {
   const { text } = await adminPage(base);
   return { count: Number(text.match(/id="paid-count">(\d+)</)?.[1]), sum: Number(text.match(/id="paid-sum">([\d.]+)</)?.[1]) };
 }
+
+// Runs the daily clean-up as if `days` had passed since now.
+export async function cleanUp(base, days) {
+  const res = await get(`${base}/cdn-cgi/handler/scheduled?time=${Date.now() + days * 86_400_000}`);
+  if (res.status !== 200) throw new Error(`clean-up answered ${res.status}: ${await res.text()}`);
+}
+
+// The rows of the refund list (CSV) for this SUMIT payment id.
+export async function refundRows(base, paymentId) {
+  const { text } = await adminPage(base, 'refunds', 'admin.csv');
+  return text.split('\r\n').filter(Boolean).map((l) => l.slice(1, -1).split('","')).filter((row) => row[6] === String(paymentId));
+}
+
+// How many refunds the admin page says are waiting.
+export async function refundsWaiting(base) {
+  return Number((await adminPage(base)).text.match(/id="refunds-waiting">(\d+)</)?.[1] ?? 0);
+}
+
+// Presses the refund list's button for this payment the way the admin page's own form does.
+export async function pressRefunded(base, paymentId, { undo = false, token, headers = basicAuth(ADMIN_PASSWORD) } = {}) {
+  token ??= (await adminPage(base, 'refunds')).text.match(/name="token" value="([0-9a-f]+)"/)?.[1] ?? '';
+  return fetch(`${base}/admin/refunded`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
+    body: new URLSearchParams({ payment: String(paymentId), token, ...(undo && { undo: '1' }) }).toString(),
+  });
+}

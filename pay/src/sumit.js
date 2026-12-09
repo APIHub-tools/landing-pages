@@ -1,8 +1,9 @@
-// SUMIT client: the two calls this service makes. Answers { data } or { error }.
+// SUMIT client: the two calls this service makes. Answers { data }, or { error } when SUMIT said no,
+// or { error, unasked: true } when SUMIT gave no answer at all (not configured, unreachable, a technical error).
 
 async function call(env, path, body) {
   const CompanyID = Number(env.SUMIT_COMPANY_ID);
-  if (!CompanyID || !env.SUMIT_API_KEY) return { error: 'not_configured' };
+  if (!CompanyID || !env.SUMIT_API_KEY) return { error: 'not_configured', unasked: true };
   const base = (env.SUMIT_BASE_URL || 'https://api.sumit.co.il').replace(/\/+$/, '');
   try {
     const res = await fetch(base + path, {
@@ -14,9 +15,11 @@ async function call(env, path, body) {
     const answer = await res.json();
     const ok = answer.Status === 0 || String(answer.Status).startsWith('Success');
     if (ok) return { data: answer.Data };
-    return { error: String(answer.UserErrorMessage || answer.TechnicalErrorDetails || `status ${answer.Status}`).slice(0, 300) };
+    const error = String(answer.UserErrorMessage || answer.TechnicalErrorDetails || `status ${answer.Status}`).slice(0, 300);
+    // Only a plain "no" with a message for the user counts as an answer. Anything unclear is treated as no answer.
+    return res.ok && answer.UserErrorMessage && !answer.TechnicalErrorDetails ? { error } : { error, unasked: true };
   } catch (e) {
-    return { error: `sumit: ${e.message}`.slice(0, 300) };
+    return { error: `sumit: ${e.message}`.slice(0, 300), unasked: true };
   }
 }
 

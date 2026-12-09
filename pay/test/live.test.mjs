@@ -4,7 +4,7 @@ import { after, before, test } from 'node:test';
 import { startFakeSumit } from './fake-sumit.mjs';
 import {
   ADMIN_PASSWORD, BACK, DELIVERY_LINKS, ORIGIN, PRODUCT_NAME,
-  adminPage, adminTotals, basicAuth, buyer, checkout, csvRow, get, startWorker,
+  adminPage, adminTotals, basicAuth, buyer, checkout, cleanUp, csvRow, get, pressRefunded, refundRows, refundsWaiting, startWorker,
 } from './helpers.mjs';
 
 const CREDENTIALS = { CompanyID: 123456, APIKey: 'fake-key' };
@@ -374,6 +374,188 @@ test('shekel payments within five agorot are accepted, and a paid order stays pa
   }
 });
 
+test('a second valid payment on a paid order is listed once for a manual refund; the order keeps its first payment', async () => {
+  const order = await liveOrder();
+  const first = sumit.addPayment({ ExternalIdentifier: order.id });
+  await sumitReturn(order, first);
+  await sumitReturn(order, first); // the same payment reported again is not a second payment
+  assert.deepEqual(await refundRows(W, first), []);
+  const waiting = await refundsWaiting(W);
+  const totals = await adminTotals(W);
+
+  const second = sumit.addPayment({ ExternalIdentifier: order.id, DocumentID: 880902 }); // paid again from another tab
+  assert.equal((await sumitReturn(order, second)).status, 302);
+  const ipn = await fetch(`${W}/ipn?${order.q}`, { method: 'POST', body: `OG-PaymentID=${second}` });
+  assert.deepEqual(await ipn.json(), { ok: true, status: 'paid' });
+
+  const rows = await refundRows(W, second);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(1), ['דנה כהן', order.email, '0501234567', '9.99', '₪', String(second), '880902', 'תשלום כפול', String(first), 'מחכה לטיפול', order.id]);
+  assert.equal(await refundsWaiting(W), waiting + 1);
+  assert.equal((await csvRow(W, order.email, 'paid'))[8], String(first));
+  assert.deepEqual(await adminTotals(W), totals); // one order, counted once
+});
+
+test('on a paid order only its own valid payment is listed: not a declined one, another order\'s or an unknown id', async () => {
+  const order = await liveOrder();
+  await payFor(order);
+  const other = await liveOrder();
+  const waiting = await refundsWaiting(W);
+  const notOurs = [
+    sumit.addPayment({ ExternalIdentifier: order.id, ValidPayment: false }),
+    sumit.addPayment({ ExternalIdentifier: other.id }),
+    999998,
+  ];
+  for (const id of notOurs) {
+    await sumitReturn(order, id);
+    assert.deepEqual(await refundRows(W, id), [], String(id));
+  }
+  assert.equal(await refundsWaiting(W), waiting);
+  assert.equal((await orderState(other.q)).status, 'pending');
+});
+
+test('two payments confirmed at the same moment: one pays the order, the other is listed for a refund', async () => {
+  const order = await liveOrder();
+  const ids = [sumit.addPayment({ ExternalIdentifier: order.id }), sumit.addPayment({ ExternalIdentifier: order.id })].map(String);
+  sumit.setGetDelay(150); // both requests read the order as unpaid before either one writes
+  try {
+    await Promise.all(ids.map((id) => sumitReturn(order, id)));
+  } finally {
+    sumit.setGetDelay(0);
+  }
+  const kept = (await csvRow(W, order.email, 'paid'))[8];
+  assert.ok(ids.includes(kept), kept);
+  const extra = ids.find((id) => id !== kept);
+  assert.equal((await refundRows(W, extra)).length, 1);
+  assert.deepEqual(await refundRows(W, kept), []);
+});
+
+test('a second payment SUMIT could not confirm is checked by the daily run; the thanks page of a paid order never waits for SUMIT', async () => {
+  const gets = (id) => sumit.requests.filter((r) => r.path === '/billing/payments/get/' && (id == null || r.body.PaymentID === id)).length;
+  const order = await liveOrder();
+  await payFor(order);
+  const second = sumit.addPayment({ ExternalIdentifier: order.id });
+  sumit.setGetDown(true);
+  try {
+    await sumitReturn(order, second);
+    const before = gets();
+    assert.equal((await orderState(order.q)).status, 'paid');
+    assert.equal(gets(), before); // the buyer who paid gets the links without a call to SUMIT
+    assert.deepEqual(await refundRows(W, second), []);
+  } finally {
+    sumit.setGetDown(false);
+  }
+  await cleanUp(W, 0);
+  assert.equal((await refundRows(W, second)).length, 1);
+  const asked = gets(second);
+  await cleanUp(W, 0);
+  assert.equal(gets(second), asked); // checked once, not every day
+});
+
+test('a payment reported while SUMIT was down is not forgotten when another payment pays the order', async () => {
+  const order = await liveOrder();
+  const lost = sumit.addPayment({ ExternalIdentifier: order.id });
+  sumit.setGetDown(true);
+  try {
+    await sumitReturn(order, lost); // charged, and the buyer saw no confirmation
+  } finally {
+    sumit.setGetDown(false);
+  }
+  const again = sumit.addPayment({ ExternalIdentifier: order.id }); // so the buyer paid again
+  await sumitReturn(order, again);
+  assert.equal((await csvRow(W, order.email, 'paid'))[8], String(again));
+
+  await cleanUp(W, 0);
+  const rows = await refundRows(W, lost);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(8, 10), ['תשלום כפול', String(again)]);
+});
+
+test('an order remembers at most five payments SUMIT could not be asked about', async () => {
+  const order = await liveOrder();
+  const ids = [999901, 999902, 999903, 999904, 999905, 999906];
+  sumit.setGetDown(true);
+  try {
+    for (const id of ids) await sumitReturn(order, id);
+  } finally {
+    sumit.setGetDown(false);
+  }
+  const before = sumit.requests.length;
+  await cleanUp(W, 0); // the daily run asks about what was kept
+  const asked = sumit.requests.slice(before).map((r) => r.body.PaymentID).filter((id) => ids.includes(id)).sort();
+  assert.deepEqual(asked, ids.slice(0, 5));
+});
+
+test('a payment id SUMIT says it does not know is not kept, on an open order or on a paid one', async () => {
+  const open = await liveOrder();
+  const paid = await liveOrder();
+  await payFor(paid);
+  await sumitReturn(open, 999911);
+  await sumitReturn(paid, 999912);
+  const before = sumit.requests.length;
+  assert.equal((await orderState(open.q)).status, 'pending');
+  assert.equal((await orderState(paid.q)).status, 'paid');
+  await cleanUp(W, 0);
+  assert.deepEqual(sumit.requests.slice(before).filter((r) => [999911, 999912].includes(r.body.PaymentID)), []);
+});
+
+test('a valid payment of the wrong amount is listed for a refund, also after the order is paid properly; a declined card is not', async () => {
+  const order = await liveOrder();
+  const wrong = sumit.addPayment({ ExternalIdentifier: order.id, Amount: 1 });
+  await sumitReturn(order, wrong);
+  await sumitReturn(order, wrong);
+  let rows = await refundRows(W, wrong);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0].slice(4, 11), ['1.00', '₪', String(wrong), '880001', 'הסכום או המטבע לא התאימו להזמנה', '', 'מחכה לטיפול']);
+  const dollars = sumit.addPayment({ ExternalIdentifier: order.id, Currency: 'USD' });
+  await sumitReturn(order, dollars);
+  assert.deepEqual((await refundRows(W, dollars))[0].slice(4, 6), ['9.99', 'USD']); // not shown as shekels
+
+  const declined = sumit.addPayment({ ExternalIdentifier: order.id, ValidPayment: false });
+  await sumitReturn(order, declined);
+  assert.deepEqual(await refundRows(W, declined), []);
+
+  const good = sumit.addPayment({ ExternalIdentifier: order.id });
+  await sumitReturn(order, good);
+  rows = await refundRows(W, wrong);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0][9], String(good)); // the payment that stays on the order
+  assert.deepEqual(await refundRows(W, good), []);
+});
+
+test('the owner marks a refund as done and can take the mark back; only the admin page\'s own form may do it', async () => {
+  const order = await liveOrder();
+  await payFor(order);
+  const second = sumit.addPayment({ ExternalIdentifier: order.id });
+  await sumitReturn(order, second);
+  const waiting = await refundsWaiting(W);
+  const state = async () => (await refundRows(W, second))[0][10];
+
+  assert.equal((await pressRefunded(W, second, { headers: {} })).status, 401);
+  assert.equal((await pressRefunded(W, second, { headers: basicAuth('wrong') })).status, 401);
+  // Another site can make the browser send the remembered password, but it cannot read the page's token.
+  assert.equal((await pressRefunded(W, second, { token: '' })).status, 403);
+  assert.equal((await pressRefunded(W, second, { token: 'a'.repeat(64) })).status, 403);
+  assert.equal(await state(), 'מחכה לטיפול');
+  assert.equal(await refundsWaiting(W), waiting);
+
+  const res = await pressRefunded(W, second);
+  assert.equal(res.status, 303);
+  assert.equal(res.headers.get('location'), `${W}/admin?show=refunds`);
+  assert.match(await state(), /^טופל \d\d\/\d\d\/\d{4}/);
+  assert.equal(await refundsWaiting(W), waiting - 1);
+  const { text } = await adminPage(W, 'refunds');
+  assert.ok(text.includes(String(second)) && text.includes(order.email));
+
+  assert.equal((await pressRefunded(W, second)).status, 303); // a double click, or an old tab: the list again, no error
+  assert.match(await state(), /^טופל /);
+
+  assert.equal((await pressRefunded(W, second, { undo: true })).status, 303); // pressed on the wrong row
+  assert.equal(await state(), 'מחכה לטיפול');
+  assert.equal(await refundsWaiting(W), waiting);
+  assert.equal((await pressRefunded(W, 424242)).status, 404); // not in the list
+});
+
 test('a wrong token or an unknown order → 404 on every route, and nothing changes', async () => {
   const order = await liveOrder();
   const paymentId = sumit.addPayment({ ExternalIdentifier: order.id });
@@ -421,6 +603,14 @@ test('one IP may hold 30 unpaid orders within ten minutes; the next is refused, 
   assert.equal((await checkout(W, buyer(), { ip: '203.0.113.78' })).status, 200);
 });
 
+test('the addresses of one IPv6 /64 network share one limit', async () => {
+  // A home line or a phone holds a whole /64: its addresses are one buyer.
+  for (let i = 1; i <= 30; i++) assert.equal((await checkout(W, buyer(), { ip: `2001:db8:77:1::${i.toString(16)}` })).status, 200, `checkout ${i}`);
+  assert.equal((await checkout(W, buyer(), { ip: '2001:db8:77:1:aaaa:bbbb:cccc:dddd' })).status, 429);
+  assert.equal((await checkout(W, buyer(), { ip: '2001:DB8:77:1::ffff' })).status, 429);
+  assert.equal((await checkout(W, buyer(), { ip: '2001:db8:77:2::1' })).status, 200);
+});
+
 test('admin asks for the password', async () => {
   for (const path of ['/admin', '/admin.csv', '/admin?show=all']) {
     for (const headers of [{}, basicAuth('wrong'), basicAuth(''), basicAuth(`${ADMIN_PASSWORD}x`), { authorization: 'Bearer x' }, { authorization: 'Basic %%%' }]) {
@@ -451,7 +641,7 @@ test('admin lists the buyers, newest first, with every value HTML-escaped', asyn
   assert.equal(res.headers.get('cache-control'), 'no-store');
   assert.equal(res.headers.get('x-robots-tag'), 'noindex');
   assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
-  assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'");
+  assert.equal(res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
   assert.match(text, /<html lang="he" dir="rtl">/);
   assert.doesNotMatch(text, /<script|javascript:|\son\w+=/i); // no JavaScript, and the name did not become markup
   assert.ok(text.includes('&lt;script&gt;alert(1)&lt;/script&gt; דנה'));

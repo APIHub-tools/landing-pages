@@ -7,8 +7,12 @@
 	"observability": { "enabled": true },
 	"vars": {
 		"PAY_MODE": "test",
-		"ALLOWED_ORIGINS": "https://apihub-tools.github.io"
+		"ALLOWED_ORIGINS": "https://apihub-tools.github.io",
+		// Unpaid orders the service takes from everyone together inside ten minutes; more are refused until some are paid.
+		"ORDERS_PER_10_MIN": "300"
 	},
+	// The daily clean-up (UTC): old unpaid and test orders are deleted, very old buyers' details are blanked.
+	"triggers": { "crons": ["30 1 * * *"] },
 	// No database_id on purpose: `wrangler deploy` links the D1 database with this
 	// name, creating it on the first deploy. The Worker creates its own table.
 	"d1_databases": [{ "binding": "DB", "database_name": "lp-pay" }]

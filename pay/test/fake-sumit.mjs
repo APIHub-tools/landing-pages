@@ -14,6 +14,7 @@ export async function startFakeSumit({ companyId, apiKey }) {
   let nextPaymentId = 700001;
   let beginError = null;
   let getDown = false;
+  let getDelay = 0;
 
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -38,7 +39,9 @@ export async function startFakeSumit({ companyId, apiKey }) {
       } else {
         answer = envelope(null, 'Unknown endpoint');
       }
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      const send = () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer));
+      if (req.url === '/billing/payments/get/' && getDelay) setTimeout(send, getDelay);
+      else send();
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -63,6 +66,10 @@ export async function startFakeSumit({ companyId, apiKey }) {
     // While down, payments/get answers a technical error for every payment.
     setGetDown(down) {
       getDown = down;
+    },
+    // payments/get answers after this many milliseconds.
+    setGetDelay(ms) {
+      getDelay = ms;
     },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
