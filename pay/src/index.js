@@ -399,38 +399,49 @@ button { font: inherit; font-weight: 600; width: 100%; padding: 12px; border: 0;
 }
 
 // Finds payments nobody reported: the buyer closed the tab before coming back and SUMIT's call did not arrive.
-// SUMIT's own list of payments is read, and a payment that names one of our waiting orders goes through the
-// same check as a reported one. The list holds every payment of the company: of the others nothing is read
-// but the order name they carry, and nothing is kept or logged.
+// SUMIT's own list of payments is read, and a payment that names one of our orders and is new to us goes
+// through the same check as a reported one. Paid orders are looked at too: a second payment on one of them
+// is money to give back. The list holds every payment of the company: of the others nothing is read but
+// the order name they carry, and nothing is kept or logged.
+// Answers { orders, found } and, when the list could not be read to its end, error.
 async function reconcile(env, now, hours) {
-  const { results: waiting } = await env.DB.prepare(`SELECT * FROM orders WHERE mode = 'live' AND ${UNPAID} AND created_at > ? ORDER BY created_at`)
+  const { results: recent } = await env.DB.prepare("SELECT * FROM orders WHERE mode = 'live' AND created_at > ? ORDER BY created_at")
     .bind(new Date(now - hours * 3_600_000).toISOString())
     .all();
-  if (!waiting.length) return { waiting: 0, found: 0 };
-  const orders = new Map(waiting.map((order) => [order.id, order]));
+  if (!recent.length) return { orders: 0, found: 0 };
+  const orders = new Map(recent.map((order) => [order.id, order]));
   // A day's margin on both sides: SUMIT's clock and time zone are its own.
-  const from = new Date(Date.parse(waiting[0].created_at) - DAY_MS).toISOString();
+  const from = new Date(Date.parse(recent[0].created_at) - DAY_MS).toISOString();
   const to = new Date(now + DAY_MS).toISOString();
+  const stopped = (error) => ({ orders: recent.length, found, error });
   let found = 0;
-  for (let page = 0; page < RECONCILE_PAGES; page++) {
+  for (let page = 0; ; page++) {
+    if (page === RECONCILE_PAGES) {
+      console.error(`looking for unreported payments: SUMIT's list is longer than the ${RECONCILE_PAGES * 1000} payments one look reads; the rest was not read`);
+      return stopped('list too long');
+    }
     const answer = await listPayments(env, { from, to, start: page * 1000 });
     if (!answer.data) {
       console.error(`looking for unreported payments: SUMIT gave no list (${answer.error})`);
-      return { waiting: waiting.length, found, error: answer.error };
+      return stopped(answer.error);
     }
-    for (const payment of answer.data.Payments ?? []) {
+    const payments = answer.data.Payments ?? [];
+    for (const payment of payments) {
       const order = orders.get(payment?.ExternalIdentifier);
       if (!order || !Number.isInteger(payment.ID)) continue;
       const id = String(payment.ID);
-      // A payment already on the refund list was checked before and stays in SUMIT's list: once is enough.
+      // Known already: the payment the order was paid with, or one on the refund list (it stays in SUMIT's list).
+      if (id === order.provider_payment_id) continue;
       if (await env.DB.prepare('SELECT 1 AS known FROM refunds_due WHERE payment_id = ?').bind(id).first('known')) continue;
       found++;
       const status = await confirm(env, order, id, true);
-      console.log(`SUMIT payment ${id} for order ${order.id} was reported by nobody and found in SUMIT's list: the order is ${status ?? order.status}`);
+      console.log(
+        `SUMIT payment ${id} for order ${order.id} was reported by nobody and found in SUMIT's list: ` +
+          (status ? `the order is ${status}` : 'SUMIT did not confirm it now, so it is kept and asked about again'),
+      );
     }
-    if (!answer.data.HasNextPage) break;
+    if (!answer.data.HasNextPage || !payments.length) return { orders: recent.length, found };
   }
-  return { waiting: waiting.length, found };
 }
 
 // Once a day: ask SUMIT again about payments it could not confirm, look a week back for payments nobody
@@ -484,7 +495,7 @@ export default {
     await daily(env, controller.scheduledTime);
   },
 
-  // The frequent look for payments nobody reported. Answers { waiting, found } and, when SUMIT gave no list, error.
+  // The frequent look for payments nobody reported: see reconcile above for what it answers.
   async reconcile(env, now = Date.now()) {
     await ready(env);
     return reconcile(env, now, RECONCILE_HOURS);

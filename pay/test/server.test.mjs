@@ -178,3 +178,12 @@ test('it does not start without a public address, or with one that has a path', 
     assert.match(String(started.message), /PUBLIC_URL must be/, `PUBLIC_URL="${PUBLIC_URL}"`);
   }
 });
+
+test('it does not start with an interval too long for a timer, which would run without a pause', async () => {
+  for (const vars of [{ RECONCILE_EVERY_MS: '3000000000' }, { BACKUP_EVERY_MS: '3000000000' }, { DAILY_AFTER_MS: '3000000000' }]) {
+    const started = await startWorker({ vars: { PAY_MODE: 'test', ...vars } }).catch((error) => error);
+    if (!(started instanceof Error)) await started.stop();
+    assert.ok(started instanceof Error, JSON.stringify(vars));
+    assert.match(started.message, new RegExp(Object.keys(vars)[0]));
+  }
+});

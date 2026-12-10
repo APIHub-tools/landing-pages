@@ -25,7 +25,7 @@ async function withService(run, vars = {}) {
   const calls = (path) => sumit.requests.filter((r) => r.path === path);
   const state = async (o) => (await get(`${W}/order?${o.q}`)).json();
   try {
-    await run({ W, sumit, order, calls, state });
+    await run({ W, sumit, order, calls, state, log: service.log });
   } finally {
     await service.stop();
     await sumit.close();
@@ -69,18 +69,48 @@ test('payments that name no waiting order are left alone, and so is a declined o
   });
 });
 
-test('SUMIT is asked for its list only while an order waits', async () => {
-  await withService(async ({ W, sumit, order, calls }) => {
+test('SUMIT is asked for its list only while there is an order of the last hours', async () => {
+  await withService(async ({ W, order, calls }) => {
     await reconcile(W);
     assert.equal(calls(LIST).length, 0); // no order at all
-    const o = await order();
+    await order();
     await reconcile(W);
     assert.equal(calls(LIST).length, 1);
-    sumit.addPayment({ ExternalIdentifier: o.id });
-    await reconcile(W); // finds it: the order is paid
-    assert.equal(calls(LIST).length, 2);
+    await reconcile(W, { days: 1 }); // a day later the order is out of the frequent look
+    assert.equal(calls(LIST).length, 1);
+  });
+});
+
+test('a second payment nobody reported, on an order that is already paid, goes to the refund list', async () => {
+  await withService(async ({ W, sumit, order, calls, state }) => {
+    const o = await order();
+    const first = sumit.addPayment({ ExternalIdentifier: o.id });
+    await get(`${W}/return?${o.q}&OG-PaymentID=${first}`); // the buyer came back with the first
+    assert.equal((await state(o)).status, 'paid');
+    const asked = calls(GET).length;
     await reconcile(W);
-    assert.equal(calls(LIST).length, 2); // nothing waits any more
+    assert.equal(calls(GET).length, asked); // the payment the order was paid with needs no second look
+    assert.equal((await refundRows(W, first)).length, 0);
+
+    const second = sumit.addPayment({ ExternalIdentifier: o.id }); // paid again from another tab; nobody told us
+    assert.equal((await reconcile(W)).found, 1);
+    assert.equal((await refundRows(W, second)).length, 1);
+    assert.equal((await csvRow(W, o.email, 'paid'))?.[8], String(first)); // the order keeps its own payment
+    await reconcile(W);
+    assert.equal((await refundRows(W, second)).length, 1);
+  });
+});
+
+test('a list longer than one look reads is said, not passed over in silence', async () => {
+  await withService(async ({ W, sumit, order, state, log }) => {
+    sumit.setListPageSize(1);
+    const o = await order();
+    for (let i = 0; i < 25; i++) sumit.addPayment({ ExternalIdentifier: `other-${i}` });
+    sumit.addPayment({ ExternalIdentifier: o.id }); // beyond what one look reads
+    const result = await reconcile(W);
+    assert.ok(result.error, JSON.stringify(result));
+    assert.equal((await state(o)).status, 'pending');
+    assert.match(log(), /list .*longer|more payments than/i);
   });
 });
 

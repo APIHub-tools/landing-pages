@@ -3,6 +3,7 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { pipeline } from 'node:stream';
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -51,5 +52,5 @@ export function sendFile(req, res, { file, type, size, modified }) {
   if (Date.parse(req.headers['if-modified-since'] ?? '') >= Math.floor(modified.getTime() / 1000) * 1000) return res.writeHead(304, headers).end();
   res.writeHead(200, { ...headers, 'content-length': size });
   if (req.method === 'HEAD') return res.end();
-  createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  pipeline(createReadStream(file), res, () => {}); // the file is closed also when the visitor leaves half way
 }

@@ -165,7 +165,8 @@ test('after a form post the buyers list sends the owner back to its own address,
 });
 
 test('the server does not start with a port for the buyers list and no address of its own for it', async () => {
-  for (const vars of [{ ADMIN_PORT: '8081' }, { ADMIN_PORT: '8081', ADMIN_URL: 'not-an-address' }, { ADMIN_PORT: 'abc', ADMIN_URL: 'http://127.0.0.1:8081' }]) {
+  // The last one: an address with no port would leave the list on the pages' own address without a word.
+  for (const vars of [{ ADMIN_PORT: '8081' }, { ADMIN_PORT: '8081', ADMIN_URL: 'not-an-address' }, { ADMIN_PORT: 'abc', ADMIN_URL: 'http://127.0.0.1:8081' }, { ADMIN_URL: 'http://127.0.0.1:8081' }]) {
     const started = await startWorker({ vars: { PAY_MODE: 'test', ...vars } }).catch((error) => error);
     if (!(started instanceof Error)) await started.stop();
     assert.ok(started instanceof Error, JSON.stringify(vars));

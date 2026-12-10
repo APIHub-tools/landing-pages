@@ -27,21 +27,27 @@ if (!isOrigin(PUBLIC_URL)) refuseToStart('PUBLIC_URL must be the public address 
 // the pages, so nothing a page loads (analytics, an ad pixel) can read the list with the owner's saved password.
 const adminPort = e.ADMIN_PORT ? Number(e.ADMIN_PORT) : null;
 const ADMIN_URL = noSlash(e.ADMIN_URL);
-if (adminPort !== null && !(Number.isInteger(adminPort) && adminPort > 0 && isOrigin(ADMIN_URL) && ADMIN_URL !== PUBLIC_URL)) {
-  refuseToStart('with ADMIN_PORT (a port number), ADMIN_URL must be the public address of that port and differ from PUBLIC_URL, for example https://course.example.com:8443');
+// One without the other is refused: a lone ADMIN_URL would leave the list on the pages' address without a word.
+if ((adminPort !== null || ADMIN_URL) && !(Number.isInteger(adminPort) && adminPort > 0 && isOrigin(ADMIN_URL) && ADMIN_URL !== PUBLIC_URL)) {
+  refuseToStart('ADMIN_PORT (a port number) and ADMIN_URL go together: ADMIN_URL is the public address of that port and differs from PUBLIC_URL, for example https://course.example.com:8443');
 }
 // The pages this server serves itself. Without SITE_DIR only the pay service answers.
 const site = e.SITE_DIR ? siteFiles(e.SITE_DIR) : null;
 const revision = e.REVISION || 'dev'; // the commit this build was made from
-const dailyAfter = e.DAILY_AFTER_MS ? Number(e.DAILY_AFTER_MS) : 60_000;
-if (!(dailyAfter >= 0)) refuseToStart('DAILY_AFTER_MS must be a number of milliseconds');
+// A timer holds at most 2^31-1 ms (about 24 days); given more, Node fires it without a pause.
+const TIMER_MAX = 2 ** 31 - 1;
+function milliseconds(name, fallback, least = 1) {
+  const value = e[name] ? Number(e[name]) : fallback;
+  if (!(value >= least && value <= TIMER_MAX)) refuseToStart(`${name} must be a number of milliseconds from ${least} to ${TIMER_MAX}`);
+  return value;
+}
+const dailyAfter = milliseconds('DAILY_AFTER_MS', 60_000, 0);
 // Copies of the database: where, how often today's copy is rewritten, and how many days of copies are kept.
 const backupDir = e.BACKUP_DIR || null;
-const backupEvery = e.BACKUP_EVERY_MS ? Number(e.BACKUP_EVERY_MS) : 60 * 60_000;
+const backupEvery = milliseconds('BACKUP_EVERY_MS', 60 * 60_000);
 const backupKeepDays = e.BACKUP_KEEP_DAYS ? Number(e.BACKUP_KEEP_DAYS) : 30;
-if (!(backupEvery > 0) || !(backupKeepDays > 0)) refuseToStart('BACKUP_EVERY_MS (milliseconds) and BACKUP_KEEP_DAYS must be numbers above 0');
-const reconcileEvery = e.RECONCILE_EVERY_MS ? Number(e.RECONCILE_EVERY_MS) : 10 * 60_000;
-if (!(reconcileEvery > 0)) refuseToStart('RECONCILE_EVERY_MS must be a number of milliseconds above 0');
+if (!(backupKeepDays > 0)) refuseToStart('BACKUP_KEEP_DAYS must be a number of days above 0');
+const reconcileEvery = milliseconds('RECONCILE_EVERY_MS', 10 * 60_000);
 // The header in which OUR proxy writes the buyer's address (one address).
 const clientIpHeader = (e.CLIENT_IP_HEADER || 'cf-connecting-ip').toLowerCase();
 const testHooks = e.PAY_TEST_HOOKS === '1';
