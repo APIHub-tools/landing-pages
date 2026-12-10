@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>תודה | קורס בניית אתרים עם APIhub</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#15140f">
+<link rel="icon" href="../../assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;700;800;900&display=swap">
+<style>
+html,body{margin:0;background:#15140f;color:#f7f6f2;font-family:'Heebo',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+*{box-sizing:border-box}
+main{min-height:100dvh;display:grid;place-items:center;padding:32px 18px}
+.card{width:min(560px,100%);background:#f7f6f2;color:#15140f;border-radius:24px;padding:36px 28px;display:grid;gap:16px;text-align:center;justify-items:center}
+.state{display:grid;gap:16px;justify-items:center;width:100%}
+.logo{height:30px;width:auto}
+h1{margin:0;font-size:clamp(28px,6vw,38px);font-weight:900;letter-spacing:-.03em;line-height:1.12;text-wrap:balance}
+p{margin:0;font-size:17px;line-height:1.55;color:#4d4a40;text-wrap:pretty}
+.ok{width:64px;height:64px;border-radius:50%;background:#e9f563;display:grid;place-items:center;font-size:30px;font-weight:900}
+.ref{font-size:14px;color:#6b6858}
+.legal{font-size:13px;line-height:1.5;color:#6b6858}
+.legal a{color:inherit}
+.ref b{direction:ltr;unicode-bidi:embed;letter-spacing:.06em;color:#15140f}
+.links{display:grid;gap:10px;width:100%}
+.t-btn{display:grid;place-items:center;min-height:54px;padding:10px 22px;border-radius:999px;background:#15140f;color:#f7f6f2;font-weight:800;font-size:17px;text-decoration:none}
+.t-btn:hover{background:#2e2c25}
+.t-btn.lime{background:#e9f563;color:#15140f}
+.t-btn.lime:hover{background:#f2fb8a}
+.t-btn.line{background:none;color:#15140f;box-shadow:inset 0 0 0 2px #15140f}
+.t-btn:focus-visible{outline:3px solid #15140f;outline-offset:3px}
+.test{background:#fff3c4;color:#5c4a00;border-radius:12px;padding:8px 14px;font-size:14px;font-weight:700}
+.spin{width:44px;height:44px;border-radius:50%;border:4px solid #e6e3da;border-top-color:#15140f;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+[hidden]{display:none!important}
+</style>
+<script>
+// Keep the order's key out of analytics and the browser's history: remember it for this tab, then clean the address.
+(function () {
+  var q = new URLSearchParams(location.search);
+  if (q.get('o') && q.get('t')) {
+    try { sessionStorage.setItem('lp_order', JSON.stringify({ o: q.get('o'), t: q.get('t') })); history.replaceState(null, '', location.pathname); } catch (e) { }
+  }
+})();
+</script>
+<script src="../../assets/config.js"></script>
+<script src="../../assets/lp.js" defer></script>
+<script src="../../assets/pay.js" defer></script>
+</head>
+<body data-page="course">
+<main data-pay-thanks>
+  <div class="card">
+    <img class="logo" src="../img/logo.png" alt="APIhub" width="116" height="30">
+    <div class="test" data-test hidden>מצב בדיקה: לא בוצע חיוב אמיתי</div>
+
+    <div data-state="loading" class="state">
+      <div class="spin" aria-hidden="true"></div>
+      <h1>מאמתים את התשלום</h1>
+      <p>זה לוקח כמה שניות. אל תסגרו את הדף.</p>
+    </div>
+
+    <div data-state="paid" class="state" hidden>
+      <div class="ok" aria-hidden="true">✓</div>
+      <h1>התשלום התקבל. ברוכים הבאים לקורס!</h1>
+      <p>החשבונית נשלחה לכתובת האימייל שהזנתם.</p>
+      <div class="links" data-links></div>
+      <p data-no-links>את פרטי הגישה לקורס, לחממה ולקבוצת ה-VIP נשלח אליכם למייל ולוואטסאפ שהשארתם.</p>
+      <a class="t-btn lime" data-cta="signup" data-where="thanks" href="https://apihub.co.il/register">לפתוח חשבון ב-APIhub ולקבל 500 קרדיטים</a>
+      <div class="ref">מספר הזמנה: <b data-order></b></div>
+    </div>
+
+    <div data-state="pending" class="state" hidden>
+      <h1>עדיין לא קיבלנו אישור על התשלום</h1>
+      <p>אם השלמתם את התשלום, האישור מגיע בדרך כלל תוך כמה דקות. רעננו את הדף, או כתבו לנו בוואטסאפ עם מספר ההזמנה.</p>
+      <a class="t-btn" href="">לרענן את הדף</a>
+      <a class="t-btn line" data-cta="whatsapp" data-where="thanks-pending" href="#">לכתוב לנו בוואטסאפ</a>
+      <div class="ref">מספר הזמנה: <b data-order></b></div>
+    </div>
+
+    <div data-state="failed" class="state" hidden>
+      <h1>התשלום לא עבר</h1>
+      <p>לא חויבתם. אפשר לחזור לדף הקורס ולנסות שוב, גם בכרטיס אחר.</p>
+      <a class="t-btn" href="../">חזרה לדף הקורס</a>
+      <a class="t-btn line" data-cta="whatsapp" data-where="thanks-failed" href="#">לכתוב לנו בוואטסאפ</a>
+    </div>
+
+    <div data-state="charged" class="state" hidden>
+      <h1>התשלום התקבל, אבל ההזמנה לא הושלמה</h1>
+      <p>הכרטיס חויב בסכום שלא תואם להזמנה, ולכן הגישה לקורס לא נפתחה. נחזיר לכם את הכסף. כתבו לנו בוואטסאפ או למייל support@apihub.tools עם מספר ההזמנה, ונסדר את זה.</p>
+      <a class="t-btn" data-cta="whatsapp" data-where="thanks-charged" href="#">לכתוב לנו בוואטסאפ</a>
+      <div class="ref">מספר הזמנה: <b data-order></b></div>
+    </div>
+
+    <div data-state="unknown" class="state" hidden>
+      <h1>לא מצאנו את ההזמנה</h1>
+      <p>הקישור לא שלם או שפג תוקפו. אם שילמתם ולא קיבלתם אישור, כתבו לנו בוואטסאפ.</p>
+      <a class="t-btn" href="../">לדף הקורס</a>
+      <a class="t-btn line" data-cta="whatsapp" data-where="thanks-unknown" href="#">לכתוב לנו בוואטסאפ</a>
+    </div>
+
+    <p class="legal">המוכרת: <span dir="ltr">Vibe Coding Ltd.</span>, מספר חברה 517319828. לשאלה, לביטול או להחזר כספי כתבו ל-<a href="mailto:support@apihub.tools" dir="ltr">support@apihub.tools</a> עם מספר ההזמנה. <a href="../#terms">תנאי הביטול וההחזר</a></p>
+  </div>
+</main>
+</body>
+</html>

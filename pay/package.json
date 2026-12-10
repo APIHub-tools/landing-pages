@@ -1,0 +1,10 @@
+{
+  "name": "lp-pay",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs",
+    "start": "node --disable-warning=ExperimentalWarning server/main.mjs"
+  }
+}

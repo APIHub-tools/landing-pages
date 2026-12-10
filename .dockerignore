@@ -1,0 +1,10 @@
+# Only what pay/Dockerfile copies is sent to the builder.
+*
+!pay/package.json
+!pay/products.json
+!pay/src
+!pay/server
+!site/course
+!site/assets
+!site/favicon.ico
+**/.DS_Store

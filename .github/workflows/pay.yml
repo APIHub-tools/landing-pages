@@ -1,0 +1,82 @@
+# The course product (pay/, the course page, deploy/): its tests, then the whole stack as the server runs it.
+# When both pass on main, branch `live` moves to that commit, and the server follows `live` (deploy/README.md).
+name: pay
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pay/**'
+      - 'site/course/**'
+      - 'site/assets/**'
+      - 'site/favicon.ico'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/pay.yml'
+  pull_request:
+    paths:
+      - 'pay/**'
+      - 'site/course/**'
+      - 'site/assets/**'
+      - 'site/favicon.ico'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/pay.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pay-${{ github.ref }}
+  # On main every run finishes, one after the other, so `live` moves in the order of the commits.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # No packages: there is nothing to install.
+      - run: npm test
+        working-directory: pay
+
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start it the way the server does (deploy/update.sh), with DOMAIN=localhost
+        run: |
+          bash -n deploy/install.sh # the one script that does not run here
+          ROOT="$RUNNER_TEMP/course"
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$ROOT/data" "$ROOT/backups"
+          sudo chown 1000:1000 "$ROOT/data" "$ROOT/backups"
+          git branch under-test
+          git clone --quiet "$PWD" "$ROOT/repo"
+          echo under-test > "$ROOT/ref"
+          printf 'DOMAIN=localhost\nPAY_MODE=test\nADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)" > "$ROOT/.env"
+          ROOT="$ROOT" "$ROOT/repo/deploy/update.sh" --apply
+      - name: The sale page, a purchase in test mode and the buyers list, through Caddy
+        run: |
+          # Caddy makes its certificate for localhost in its first seconds.
+          for i in $(seq 1 30); do curl -ksf -o /dev/null https://localhost/healthz && break; sleep 1; done
+          "$ROOT/repo/deploy/smoke.sh" -k
+      - name: What the app and the update wrote
+        if: failure()
+        run: |
+          cat "$ROOT/update.log" || true
+          "$ROOT/repo/deploy/compose.sh" logs app caddy || true
+
+  live:
+    needs: [test, stack]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # Never forced: when `live` is already ahead of this commit the push is refused, and that is right.
+      - name: Move branch live to this commit
+        run: git push origin HEAD:refs/heads/live
