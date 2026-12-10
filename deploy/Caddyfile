@@ -1,0 +1,20 @@
+# HTTPS in front of the app. Caddy gets and renews the certificate itself (Let's Encrypt) and sends http to https.
+# With DOMAIN=localhost it signs with its own local authority instead: that is how the stack is tested.
+#
+# X-Forwarded-For: Caddy is the first server a buyer reaches, so it trusts no proxy (no trusted_proxies) and
+# replaces whatever the client sent in that header with the address the connection came from. The app limits
+# orders by it. Behind a CDN this would have to change, or all buyers would count as one address.
+#
+# No access log on purpose: the address of an order's page holds that order's token.
+
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy app:8080
+}
+
+# The buyers list: its own port, so its own origin (why: pay/server/main.mjs).
+{$DOMAIN}:{$ADMIN_HTTPS_PORT:8443} {
+	encode zstd gzip
+	reverse_proxy app:8081
+}
