@@ -1,7 +1,0 @@
-node_modules
-test
-.wrangler
-.dev.vars
-wrangler.jsonc
-package-lock.json
-*.md

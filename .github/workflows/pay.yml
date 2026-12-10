@@ -1,66 +1,82 @@
-# The pay service (pay/): its tests on both runtimes, then the image for our own servers.
-# Runs only for changes under pay/. The pages themselves still publish with no build and no tests (deploy.yml).
+# The course product (pay/, the course page, deploy/): its tests, then the whole stack as the server runs it.
+# When both pass on main, branch `live` moves to that commit, and the server follows `live` (deploy/README.md).
 name: pay
 on:
   push:
     branches: [main]
-    paths: ['pay/**', '.github/workflows/pay.yml']
+    paths:
+      - 'pay/**'
+      - 'site/course/**'
+      - 'site/assets/**'
+      - 'site/favicon.ico'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/pay.yml'
   pull_request:
-    paths: ['pay/**', '.github/workflows/pay.yml']
+    paths:
+      - 'pay/**'
+      - 'site/course/**'
+      - 'site/assets/**'
+      - 'site/favicon.ico'
+      - 'deploy/**'
+      - '.dockerignore'
+      - '.github/workflows/pay.yml'
 permissions:
   contents: read
 concurrency:
   group: pay-${{ github.ref }}
-  cancel-in-progress: true
+  # On main every run finishes, one after the other, so `live` moves in the order of the commits.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: pay
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: pay/package-lock.json
-      - run: npm ci
-      - name: Tests as a Cloudflare Worker
-        run: npm test
-      - name: Tests as the Node server
-        run: npm run test:server
-  image:
-    needs: test
+      # No packages: there is nothing to install.
+      - run: npm test
+        working-directory: pay
+
+  stack:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: write
-    env:
-      IMAGE: ghcr.io/apihub-tools/lp-pay:${{ github.sha }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build
-        run: >
-          docker build -t "$IMAGE"
-          --label "org.opencontainers.image.revision=${{ github.sha }}"
-          --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
-          pay/
-      - name: The container starts, answers and takes a test order
+      - name: Start it the way the server does (deploy/update.sh), with DOMAIN=localhost
         run: |
-          docker run -d --name pay -p 8080:8080 -e PUBLIC_URL=http://127.0.0.1:8080 -e ALLOWED_ORIGINS=https://apihub-tools.github.io "$IMAGE"
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
-          test "$(curl -sf http://127.0.0.1:8080/)" = '{"ok":true,"mode":"test"}'
-          curl -sf -X POST http://127.0.0.1:8080/checkout \
-            -H 'origin: https://apihub-tools.github.io' -H 'content-type: application/json' -H 'cf-connecting-ip: 198.51.100.1' \
-            -d '{"product":"course-sites","name":"CI check","email":"ci@example.com","phone":"0501234567","terms":true,"back":"https://apihub-tools.github.io/landing-pages/course/"}' \
-            | tee /dev/stderr | grep -q '"ok":true'
-          docker logs pay
-      - name: Push (main only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+          bash -n deploy/install.sh # the one script that does not run here
+          ROOT="$RUNNER_TEMP/course"
+          echo "ROOT=$ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$ROOT/data" "$ROOT/backups"
+          sudo chown 1000:1000 "$ROOT/data" "$ROOT/backups"
+          git branch under-test
+          git clone --quiet "$PWD" "$ROOT/repo"
+          echo under-test > "$ROOT/ref"
+          printf 'DOMAIN=localhost\nPAY_MODE=test\nADMIN_PASSWORD=%s\n' "$(openssl rand -hex 16)" > "$ROOT/.env"
+          ROOT="$ROOT" "$ROOT/repo/deploy/update.sh" --apply
+      - name: The sale page, a purchase in test mode and the buyers list, through Caddy
         run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker push "$IMAGE"
-          echo "image: \`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")\`" >> "$GITHUB_STEP_SUMMARY"
+          # Caddy makes its certificate for localhost in its first seconds.
+          for i in $(seq 1 30); do curl -ksf -o /dev/null https://localhost/healthz && break; sleep 1; done
+          "$ROOT/repo/deploy/smoke.sh" -k
+      - name: What the app and the update wrote
+        if: failure()
+        run: |
+          cat "$ROOT/update.log" || true
+          "$ROOT/repo/deploy/compose.sh" logs app caddy || true
+
+  live:
+    needs: [test, stack]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # Never forced: when `live` is already ahead of this commit the push is refused, and that is right.
+      - name: Move branch live to this commit
+        run: git push origin HEAD:refs/heads/live

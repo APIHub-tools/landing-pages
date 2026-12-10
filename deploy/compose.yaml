@@ -1,0 +1,57 @@
+# The course product on one server: the app (sale page, checkout, buyers list) behind Caddy (HTTPS).
+# Run through compose.sh, which fills in the settings file, STATE_DIR and REVISION. What each setting is: env.example.
+name: course
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  app:
+    # One image per commit, built here when it is missing and never looked for in a registry.
+    # Going back to the commit that ran before starts its image again with no build.
+    image: course-app:${REVISION:?run this through deploy/compose.sh}
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: pay/Dockerfile
+      args:
+        REVISION: ${REVISION}
+    restart: unless-stopped
+    env_file:
+      - ${STATE_DIR:?run this through deploy/compose.sh}/.env
+    # These follow from DOMAIN and from the Caddyfile, so they win over anything the settings file says.
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?set DOMAIN in the settings file}
+      PORT: "8080"
+      ADMIN_PORT: "8081"
+      ADMIN_URL: https://${DOMAIN}:${ADMIN_HTTPS_PORT:-8443}
+      # Caddy writes the buyer's address there (see the Caddyfile).
+      CLIENT_IP_HEADER: x-forwarded-for
+    volumes:
+      - ${STATE_DIR}/data:/data
+      - ${STATE_DIR}/backups:/backups
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      ADMIN_HTTPS_PORT: ${ADMIN_HTTPS_PORT:-8443}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+      - "${ADMIN_HTTPS_PORT:-8443}:${ADMIN_HTTPS_PORT:-8443}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # the certificates
+      - caddy_config:/config
+    logging: *logging
+
+volumes:
+  caddy_data:
+  caddy_config:

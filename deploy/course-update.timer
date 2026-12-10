@@ -1,0 +1,9 @@
+[Unit]
+Description=Course product: look for an update every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

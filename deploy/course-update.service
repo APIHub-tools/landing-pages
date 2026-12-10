@@ -1,0 +1,15 @@
+# One step of deploy/update.sh. Started every minute by course-update.timer; what it did: journalctl -u course-update
+[Unit]
+Description=Course product: follow the tested branch
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# The journal keeps what update.sh says and what fails, not the start and end of every quiet run.
+SyslogLevel=notice
+LogLevelMax=notice
+Environment=ROOT=/opt/course
+ExecStart=/opt/course/repo/deploy/update.sh
+# A run that hangs (the network, Docker) is ended, so that the next minute gets its turn.
+TimeoutStartSec=15min
