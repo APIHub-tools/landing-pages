@@ -160,12 +160,30 @@ test('the buyer address is read from the header the proxy sets, not from one a c
   }
 });
 
+test('a checkout that arrives without the header of our proxy is said in the log', { skip }, async () => {
+  const service = await startWorker({ vars: { PAY_MODE: 'test', CLIENT_IP_HEADER: 'x-real-ip' } });
+  try {
+    assert.equal((await checkout(service.url, buyer())).status, 200); // the helper sends cf-connecting-ip only
+    assert.match(service.log(), /no x-real-ip header/);
+  } finally {
+    await service.stop();
+  }
+});
+
 test('the daily run cannot be triggered from outside unless the test switch is on', { skip }, async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test', PAY_TEST_HOOKS: '' } });
   try {
     assert.equal((await get(`${service.url}/cdn-cgi/handler/scheduled?time=${Date.now()}`)).status, 404);
   } finally {
     await service.stop();
+  }
+});
+
+test('it does not start with a DELIVERY value that is not JSON', { skip }, async () => {
+  for (const DELIVERY of ['{"course-sites":[', '"text"']) {
+    const started = await startWorker({ vars: { PAY_MODE: 'test' }, secrets: { DELIVERY } }).catch((error) => error);
+    if (!(started instanceof Error)) await started.stop();
+    assert.match(String(started.message), /DELIVERY must be JSON/, DELIVERY);
   }
 });
 

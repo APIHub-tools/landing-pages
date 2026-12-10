@@ -206,12 +206,13 @@ export async function admin(request, env, url) {
   }
   if (request.method === 'POST') return markRefunded(request, env, url);
   const show = Object.hasOwn(TABS, url.searchParams.get('show')) ? url.searchParams.get('show') : 'paid';
+  const limit = url.pathname === '/admin.csv' ? -1 : MAX_ROWS; // the file holds every row; SQLite reads -1 as no limit
   const { results } = await env.DB
     .prepare(
       show === 'refunds'
         ? `SELECT r.*, o.name, o.email, o.phone, o.provider_payment_id AS kept FROM refunds_due r LEFT JOIN orders o ON o.id = r.order_id
-           ORDER BY r.seen_at DESC, r.rowid DESC LIMIT ${MAX_ROWS}`
-        : `SELECT * FROM orders WHERE ${TABS[show][1]} ORDER BY created_at DESC, rowid DESC LIMIT ${MAX_ROWS}`,
+           ORDER BY r.seen_at DESC, r.rowid DESC LIMIT ${limit}`
+        : `SELECT * FROM orders WHERE ${TABS[show][1]} ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`,
     )
     .all();
   const view = show === 'refunds' ? refundsView(results, await formToken(env)) : ordersView(results);

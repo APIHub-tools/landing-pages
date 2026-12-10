@@ -24,7 +24,8 @@ const SCHEMA = [
     paid_at TEXT,
     provider_payment_id TEXT,
     document_id TEXT,
-    failure_reason TEXT
+    failure_reason TEXT,
+    asks INTEGER NOT NULL DEFAULT 0
   )`,
   'CREATE INDEX IF NOT EXISTS orders_created_at ON orders (created_at)',
   // Payments SUMIT took that no order accepted. The owner refunds them by hand in SUMIT.
@@ -54,6 +55,7 @@ const RATE_WINDOW_MS = 10 * 60 * 1000;
 const ORDERS_PER_10_MIN = 300; // unpaid orders from everyone together inside the window, unless the var of this name says otherwise
 const CAP_SHARE = 3; // of one address's unpaid orders, this many count towards that total
 const UNCHECKED_PER_ORDER = 5;
+const ASKS_PER_ORDER = 20; // payment ids one order may have SUMIT asked about; the daily run is not counted
 const RECHECKS_PER_DAY = 10; // each may wait for SUMIT's timeout
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_UNPAID_DAYS = 30; // test orders and orders nobody paid
@@ -79,6 +81,8 @@ function normalizePhone(value) {
 // One buyer's address for the limits: an IPv4 address, or the /64 network of an IPv6 one
 // (a home line or a phone holds a whole /64).
 function network(ip) {
+  const v4 = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip); // an IPv4 address written the IPv6 way
+  if (v4) return v4[1];
   if (!ip.includes(':')) return ip;
   const [head, tail] = ip.toLowerCase().split('::');
   const start = head ? head.split(':') : [];
@@ -187,6 +191,9 @@ async function checkout(request, env, url, cors) {
   return json({ ok: true, url: begun.data.RedirectURL }, 200, cors);
 }
 
+// SUMIT's document number for a payment; it sends 0 when there is none.
+const documentId = (payment) => (payment.DocumentID ? String(payment.DocumentID) : null);
+
 // A payment SUMIT took and no order accepted is kept for the owner to refund by hand. Once per payment;
 // a row that only said "SUMIT did not confirm it" is replaced by what SUMIT says now.
 async function refundDue(env, order, payment, paymentId, reason) {
@@ -198,7 +205,7 @@ async function refundDue(env, order, payment, paymentId, reason) {
   )
     .bind(
       paymentId, order.id, Number.isFinite(amount) ? Math.round(amount * 100) : null, payment.Currency == null ? null : String(payment.Currency),
-      payment.DocumentID == null ? null : String(payment.DocumentID), reason, new Date().toISOString(),
+      documentId(payment), reason, new Date().toISOString(),
     )
     .run();
   if (meta.changes) console.error(`refund due: SUMIT payment ${paymentId} on order ${order.id} (${reason})`);
@@ -207,13 +214,20 @@ async function refundDue(env, order, payment, paymentId, reason) {
 // Checks a SUMIT payment against the order and marks the order paid or failed. A valid payment
 // that does not become the order's payment goes to the refund list.
 // Answers the order's status afterwards, or null when the payment could not be checked.
-async function confirm(env, order, paymentId) {
+// `free` is the daily run: its questions do not come out of the order's share.
+async function confirm(env, order, paymentId, free = false) {
   const paid = order.status === 'paid';
   const same = paid ? 'paid' : null; // nothing learned
   // A test order has no SUMIT payment, and the payment an order was paid with needs no second look.
   if (order.mode !== 'live' || !/^\d{1,15}$/.test(paymentId ?? '') || (paid && paymentId === order.provider_payment_id)) return same;
+  // Whoever holds an order's link can name any payment id, and each one is a call to SUMIT with our key.
+  // So an order gets a share of them. A question SUMIT did not answer goes back into the share.
+  const share = (change) =>
+    env.DB.prepare(`UPDATE orders SET asks = asks + ? WHERE id = ?${change > 0 ? ' AND asks < ?' : ''}`).bind(change, order.id, ...(change > 0 ? [ASKS_PER_ORDER] : [])).run();
+  if (!free && !(await share(1)).meta.changes) return same;
   const answer = await getPayment(env, Number(paymentId));
   if (answer.unasked) {
+    if (!free) await share(-1);
     // SUMIT gave no answer. Keep the id: /order and the daily run ask again, so a payment is never lost.
     const now = new Date().toISOString();
     const [tried, kept] = await env.DB.batch([
@@ -234,7 +248,12 @@ async function confirm(env, order, paymentId) {
     return same;
   }
   // The payment id in the URL is attacker-controlled: only SUMIT's own record ties it to this order.
-  if (payment.ExternalIdentifier !== order.id) return order.status;
+  if (payment.ExternalIdentifier !== order.id) {
+    if (payment.ValidPayment === true && !payment.ExternalIdentifier) {
+      console.error(`SUMIT payment ${paymentId} is valid but names no order (no ExternalIdentifier): order ${order.id} stays ${order.status}`);
+    }
+    return order.status;
+  }
 
   const id = String(payment.ID ?? paymentId);
   const valid = payment.ValidPayment === true;
@@ -249,7 +268,7 @@ async function confirm(env, order, paymentId) {
       ? env.DB.prepare(`UPDATE orders SET status = 'failed', failure_reason = ? WHERE id = ? AND ${UNPAID}`).bind(reason, order.id)
       : env.DB.prepare(
           `UPDATE orders SET status = 'paid', paid_at = ?, provider_payment_id = ?, document_id = ? WHERE id = ? AND ${UNPAID}`,
-        ).bind(new Date().toISOString(), id, payment.DocumentID == null ? null : String(payment.DocumentID), order.id);
+        ).bind(new Date().toISOString(), id, documentId(payment), order.id);
     const { meta } = await update.run();
     if (meta.changes) {
       if (reason && valid) await refundDue(env, order, payment, id, 'mismatch');
@@ -310,11 +329,20 @@ async function orderStatus(env, url, cors) {
   let links = [];
   if (order.status === 'paid' && order.mode === 'live') {
     try {
-      links = JSON.parse(env.DELIVERY)[order.product] ?? [];
+      const listed = JSON.parse(env.DELIVERY)[order.product] ?? [];
+      // Only a label with an https address is handed to a buyer, whatever the setting holds.
+      links = (Array.isArray(listed) ? listed : [null])
+        .filter((l) => typeof l?.label === 'string' && l.label && typeof l?.url === 'string' && /^https:\/\//.test(l.url))
+        .map(({ label, url }) => ({ label, url }));
+      if (links.length !== listed.length) console.error(`DELIVERY for ${order.product} holds entries that are not a label with an https url`);
     } catch {
       console.error('DELIVERY is missing or is not valid JSON');
     }
   }
+  // A valid payment that did not fit the order took the buyer's money: the page must not say "you were not charged".
+  const charged =
+    order.status === 'failed' &&
+    Boolean(await env.DB.prepare("SELECT 1 AS yes FROM refunds_due WHERE order_id = ? AND reason = 'mismatch'").bind(order.id).first('yes'));
   return json(
     {
       ok: true,
@@ -323,6 +351,7 @@ async function orderStatus(env, url, cors) {
       product: { id: order.product, name: products[order.product]?.name ?? order.product },
       amount: order.amount / 100,
       links,
+      ...(charged && { charged }),
     },
     200,
     cors ?? {},
@@ -374,7 +403,7 @@ async function daily(env, now) {
   ).all();
   for (const order of results) {
     try {
-      await confirm(env, order, order.unchecked);
+      await confirm(env, order, order.unchecked, true);
     } catch (e) {
       console.error(`daily re-check of payment ${order.unchecked} on order ${order.id} failed`, e); // the clean-up below still runs
     }

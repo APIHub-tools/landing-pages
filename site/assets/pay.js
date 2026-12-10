@@ -131,7 +131,7 @@
         box.querySelectorAll('[data-test]').forEach(function (el) { el.hidden = !j.test; });
         if (j.status === 'pending' && ++tries < 10) return setTimeout(ask, 3000);   // the provider's confirmation can lag the redirect
         if (j.status === 'paid') {
-          var links = (j.links || []).filter(function (l) { return /^https:\/\//.test(l.url); });
+          var links = (Array.isArray(j.links) ? j.links : []).filter(function (l) { return l && /^https:\/\//.test(l.url); });
           var list = box.querySelector('[data-links]');
           links.forEach(function (l) { var a = document.createElement('a'); a.className = 't-btn'; a.target = '_blank'; a.rel = 'noopener'; a.href = l.url; a.textContent = l.label; list.appendChild(a); });
           box.querySelectorAll('[data-no-links]').forEach(function (el) { el.hidden = links.length > 0; });
@@ -144,7 +144,8 @@
             }
           } catch (e) { }
         }
-        show(j.status);
+        // A payment that went through but did not fit the order: the card was charged, so the page says so.
+        show(j.status === 'failed' && j.charged ? 'charged' : j.status);
       }).catch(function () { show('pending'); });
     };
     if (api && o && t) ask(); else show('unknown');

@@ -39,17 +39,22 @@ this service at the address in `site/assets/config.js` (`pay.endpoint`).
 ## Install, in order
 
 1. Run the image in `test` mode with `PUBLIC_URL`, `ALLOWED_ORIGINS`, `ADMIN_PASSWORD` and the volume.
-2. Check: `curl https://<host>/` answers `{"ok":true,"mode":"test"}`; `https://<host>/admin` asks for the password.
+2. Check: `curl https://<host>/` answers `{"ok":true,"mode":"test"}`; `https://<host>/admin` asks for the password;
+   the start-up log holds the line `lp-pay is up: …` and no line about a missing setting.
 3. Put the address into `site/assets/config.js` (`pay: { endpoint: 'https://<host>' }`), commit, push: the course
    page's buttons now open the order form. Buy once in test mode on the live page and find the order under
-   «בדיקות» in the buyers list.
+   «בדיקות» in the buyers list. The log must not say `a checkout came with no … header`: that line means the
+   buyer's address does not reach the service, and all buyers then share one order limit.
 4. Going live is the owner's word, not a default: add `DELIVERY`, the two SUMIT settings and `PAY_MODE=live`,
    restart, then one real purchase of ₪9.99 by the owner and its refund in SUMIT.
 
 ## What to watch
 
 - Logs, standard error: `refund due:` (a payment that needs a refund by hand, also listed under «להחזר כספי»),
-  `order cap reached` (a flood, checkouts are refused while it lasts), `daily run failed`.
+  `order cap reached` (a flood, checkouts are refused while it lasts), `daily run failed`,
+  `is valid but names no order` (SUMIT's record of a payment did not carry our order number, so the order was
+  not marked paid: tell the developer), `DELIVERY …` (a link that is not a label with an https address is not handed out).
+- The file `/admin.csv` holds every order; the page shows the newest 2,000 of a tab.
 - `daily run done` once a day and about a minute after every start: SUMIT is asked again about payments it could
   not confirm, unpaid and test orders older than 30 days are deleted, buyers' details older than 7 years are blanked.
 - An update is a new image; the data stays in the volume. Back to the previous image is safe: the tables only grow
@@ -58,5 +63,9 @@ this service at the address in `site/assets/config.js` (`pay.endpoint`).
 ## Not proven yet
 
 - No real SUMIT payment has gone through this service: every test runs against a stand-in for SUMIT.
-  Whether SUMIT calls the `IPNURL` it is given, and its exact answer for an unknown payment id, show on the first real purchase.
+  The request it sends and the payment fields it reads (`ID`, `ValidPayment`, `Amount`, `Currency`,
+  `ExternalIdentifier`, `DocumentID`) were compared with SUMIT's published API description on 10.12.2026 and are there.
+- `IPNURL` (SUMIT's call to the service after a payment) appears only in that description's examples. If SUMIT
+  does not call it, a buyer who pays and closes the tab before being sent back stays «ממתין» although the card was
+  charged. The first real purchase shows it; the remedy would be to read SUMIT's payments list in the daily run (not built).
 - The image is built and smoke-tested by CI; it has not run in the cluster.

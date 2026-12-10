@@ -15,6 +15,13 @@ cd "$root/pay"
 config="$root/site/assets/config.js"
 wr() { npx --no-install wrangler "$@"; }
 address() { sed -n "s/.*pay: { endpoint: '\([^']*\)' }.*/\1/p" "$config"; }
+# The Cloudflare commands must not touch pages that use the service on our own server.
+cloudflare_only() {
+  case "$(address)" in
+    ''|*.workers.dev) ;;
+    *) echo "the pages use $(address), which is not the Cloudflare Worker. On our own server the mode, the password and the links are settings of the container: pay/SERVER.md"; exit 1 ;;
+  esac
+}
 filemode() { sed -n 's/.*"PAY_MODE": "\([a-z]*\)".*/\1/p' wrangler.jsonc; }
 running() { local a; a="$(address)"; [ -n "$a" ] && curl -s -m 20 "$a/" | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p' || true; }
 # sed -i.bak works on both macOS and Linux
@@ -33,6 +40,7 @@ publish() {
 
 case "${1:-}" in
   deploy)
+    cloudflare_only
     # A plain deploy never changes the mode: a stale checkout must not turn a live service back to test (or the reverse).
     r="$(running)"
     if [ -n "$r" ] && [ "$r" != "$(filemode)" ]; then
@@ -41,11 +49,13 @@ case "${1:-}" in
     publish ;;
   status) a="$(address)"; [ -n "$a" ] || { echo "no address in site/assets/config.js yet (run: bin/pay deploy)"; exit 1; }; echo "$a  $(curl -s -m 20 "$a/")" ;;
   password)
+    cloudflare_only
     p="$(openssl rand -base64 18 | tr '+/' '-_')"
     printf '%s' "$p" | wr secret put ADMIN_PASSWORD >/dev/null
     echo "buyers list: $(address)/admin   user: admin   password: $p"
     echo "shown once: save it now. To replace it, run this again." ;;
   links)
+    cloudflare_only
     f="${2:?usage: bin/pay links <file.json>}"
     case "$f" in /*) ;; *) f="$here/$f" ;; esac
     [ -f "$f" ] || { echo "no such file: $f"; exit 1; }
@@ -55,6 +65,7 @@ case "${1:-}" in
     printf '%s' "$json" | wr secret put DELIVERY >/dev/null
     echo "links saved" ;;
   live)
+    cloudflare_only
     # The keys go from the main site's server straight into the service's secrets: never printed, never on disk.
     for k in SUMIT_COMPANY_ID SUMIT_API_KEY; do
       v="$(ssh -o ConnectTimeout=20 apihub-prod "sed -n 's/^$k=//p' /opt/apihub/.env | tail -1 | tr -d '\"'")"
@@ -64,6 +75,7 @@ case "${1:-}" in
     done
     mode live; publish
     echo "LIVE: real cards are charged now. Commit pay/wrangler.jsonc so the next deploy stays live." ;;
-  test) mode test; publish; echo "TEST: no card is charged. Commit pay/wrangler.jsonc." ;;
+  test)
+    cloudflare_only mode test; publish; echo "TEST: no card is charged. Commit pay/wrangler.jsonc." ;;
   *) sed -n '2,10p' "$root/bin/pay" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

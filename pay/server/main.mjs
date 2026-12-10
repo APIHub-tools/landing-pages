@@ -28,6 +28,17 @@ if (!(dailyAfter >= 0)) refuseToStart('DAILY_AFTER_MS must be a number of millis
 const clientIpHeader = (e.CLIENT_IP_HEADER || 'cf-connecting-ip').toLowerCase();
 const testHooks = e.PAY_TEST_HOOKS === '1';
 
+// What buyers get after paying. A typo here would only show when somebody has already paid.
+if (e.DELIVERY) {
+  try {
+    if (typeof JSON.parse(e.DELIVERY) !== 'object' || JSON.parse(e.DELIVERY) === null) throw new Error('not an object');
+  } catch {
+    refuseToStart('DELIVERY must be JSON like {"course-sites":[{"label":"…","url":"https://…"}]}');
+  }
+}
+if (e.PAY_MODE === 'live' && !(Number(e.SUMIT_COMPANY_ID) && e.SUMIT_API_KEY)) console.error('PAY_MODE is live but SUMIT_COMPANY_ID and SUMIT_API_KEY are not both set: every checkout will answer 503');
+if (!e.ADMIN_PASSWORD) console.error('ADMIN_PASSWORD is not set: the buyers list answers 503');
+
 const dataDir = e.DATA_DIR || '/data';
 mkdirSync(dataDir, { recursive: true });
 const env = {
@@ -63,6 +74,8 @@ function readBody(req) {
   });
 }
 
+let warnedNoAddress = 0;
+
 async function handle(req, res) {
   // Only a path on this host: a request line cannot name another one.
   if (!req.url.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) return plain(res, 400, 'bad request');
@@ -91,6 +104,10 @@ async function handle(req, res) {
   const address = req.headers[clientIpHeader];
   headers.delete('cf-connecting-ip');
   if (typeof address === 'string' && address) headers.set('cf-connecting-ip', address.split(',').at(-1).trim());
+  else if (url.pathname === '/checkout' && req.method === 'POST' && Date.now() - warnedNoAddress > 10 * 60 * 1000) {
+    warnedNoAddress = Date.now();
+    console.error(`a checkout came with no ${clientIpHeader} header: all buyers share one order limit. Set CLIENT_IP_HEADER to the header our proxy writes`);
+  }
 
   const response = await service.fetch(new Request(url, { method: req.method, headers, body: body?.length ? body : undefined }), env);
   const out = {};

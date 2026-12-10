@@ -16,8 +16,10 @@ async function call(env, path, body) {
     const ok = answer.Status === 0 || String(answer.Status).startsWith('Success');
     if (ok) return { data: answer.Data };
     const error = String(answer.UserErrorMessage || answer.TechnicalErrorDetails || `status ${answer.Status}`).slice(0, 300);
-    // Only a plain "no" with a message for the user counts as an answer. Anything unclear is treated as no answer.
-    return res.ok && answer.UserErrorMessage && !answer.TechnicalErrorDetails ? { error } : { error, unasked: true };
+    // Only a plain "no" about the request itself counts as an answer (SUMIT's status 1, a business error, with a
+    // message for the user). A key SUMIT does not accept, a technical error or anything unclear is no answer.
+    const answered = res.ok && answer.Status === 1 && answer.UserErrorMessage && !answer.TechnicalErrorDetails && !/credentials/i.test(answer.UserErrorMessage);
+    return answered ? { error } : { error, unasked: true };
   } catch (e) {
     return { error: `sumit: ${e.message}`.slice(0, 300), unasked: true };
   }
@@ -37,7 +39,6 @@ export function beginRedirect(env, { order, product, returnUrl, cancelUrl, ipnUr
         Description: null,
       },
     ],
-    Currency: 0,
     VATIncluded: true,
     DocumentType: 1,
     DraftDocument: false,
@@ -48,7 +49,6 @@ export function beginRedirect(env, { order, product, returnUrl, cancelUrl, ipnUr
     ExternalIdentifier: order.id,
     ExpirationHours: 2,
     Language: 0,
-    DocumentLanguage: 0,
     DocumentDescription: `${product.name} · ${order.id}`,
     UpdateCustomerOnSuccess: true,
     PreventSavingPaymentMethod: true,

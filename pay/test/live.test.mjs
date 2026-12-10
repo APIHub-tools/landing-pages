@@ -186,7 +186,6 @@ test('beginredirect carries exactly the agreed body, bound to the new order', as
         Description: null,
       },
     ],
-    Currency: 0,
     VATIncluded: true,
     DocumentType: 1,
     DraftDocument: false,
@@ -197,7 +196,6 @@ test('beginredirect carries exactly the agreed body, bound to the new order', as
     ExternalIdentifier: order.id,
     ExpirationHours: 2,
     Language: 0,
-    DocumentLanguage: 0,
     DocumentDescription: `${PRODUCT_NAME} · ${order.id}`,
     UpdateCustomerOnSuccess: true,
     PreventSavingPaymentMethod: true,
@@ -354,7 +352,9 @@ test('a wrong payment marks the order failed with its reason; a later valid paym
     const order = await liveOrder();
     const paymentId = sumit.addPayment({ ExternalIdentifier: order.id, ...wrong });
     await sumitReturn(order, paymentId);
-    assert.deepEqual(await orderState(order.q), { ok: true, status: 'failed', test: false, product: PRODUCT, amount: 9.99, links: [] }, reason);
+    const failed = { ok: true, status: 'failed', test: false, product: PRODUCT, amount: 9.99, links: [] };
+    // A valid payment took the buyer's money even though it did not fit the order: the page is told so.
+    assert.deepEqual(await orderState(order.q), wrong.ValidPayment === false ? failed : { ...failed, charged: true }, reason);
     // The owner can see which SUMIT payment was refused and why.
     const row = await csvRow(W, order.email, 'open');
     assert.ok(row[12].includes(String(paymentId)) && row[12].includes(reason), row[12]);
@@ -704,4 +704,53 @@ test('admin.csv: UTF-8 with a BOM, the same rows, and cells that would start a f
   });
   assert.ok(!lines.some((l) => l.includes(unpaid.email)));
   assert.ok((await csvRow(W, unpaid.email, 'open')) !== null);
+});
+
+test('an IPv4 address written the IPv6 way (::ffff:a.b.c.d) is limited as that address, not together with all the others', async () => {
+  for (let i = 1; i <= 30; i++) assert.equal((await checkout(W, buyer(), { ip: '::ffff:203.0.113.91' })).status, 200, `checkout ${i}`);
+  assert.equal((await checkout(W, buyer(), { ip: '203.0.113.91' })).status, 429);
+  assert.equal((await checkout(W, buyer(), { ip: '::FFFF:203.0.113.91' })).status, 429);
+  assert.equal((await checkout(W, buyer(), { ip: '::ffff:203.0.113.92' })).status, 200);
+});
+
+test('an order can make the service ask SUMIT about 20 payment ids and no more; what it kept earlier is still checked by the daily run', async () => {
+  const order = await liveOrder();
+  const asks = (ids) => sumit.requests.filter((r) => r.path === '/billing/payments/get/' && ids.includes(r.body.PaymentID)).length;
+  const real = sumit.addPayment({ ExternalIdentifier: order.id });
+  sumit.setGetDown(true);
+  try {
+    await sumitReturn(order, real); // kept for later; SUMIT gave no answer, so it does not count
+  } finally {
+    sumit.setGetDown(false);
+  }
+  const made = Array.from({ length: 25 }, (_, i) => 777001 + i); // ids anyone holding the order's link can send
+  for (const id of made) await sumitReturn(order, id);
+  assert.equal(asks(made), 20);
+
+  const before = asks([real]);
+  assert.equal((await orderState(order.q)).status, 'pending'); // the thanks page asking does not get past the limit either
+  assert.equal(asks([real]), before);
+  await cleanUp(W, 0);
+  assert.equal((await orderState(order.q)).status, 'paid');
+  assert.equal((await csvRow(W, order.email, 'paid'))[8], String(real));
+});
+
+test('the buyer of an order that failed on a valid payment is told the card was charged; a declined card is not', async () => {
+  const order = await liveOrder();
+  await payFor(order, { ValidPayment: false });
+  let state = await orderState(order.q);
+  assert.equal(state.status, 'failed');
+  assert.equal(state.charged, undefined);
+  await payFor(order, { Amount: 1 });
+  state = await orderState(order.q);
+  assert.equal(state.status, 'failed');
+  assert.equal(state.charged, true);
+});
+
+test('a payment with no document (SUMIT sends 0) shows no document number', async () => {
+  const order = await liveOrder();
+  await payFor(order, { DocumentID: 0 });
+  const row = await csvRow(W, order.email, 'paid');
+  assert.equal(row[6], 'שולם');
+  assert.equal(row[9], '');
 });
