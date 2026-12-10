@@ -1,4 +1,4 @@
-// Live mode end to end: the Worker under wrangler dev, SUMIT replaced by the local fake.
+// Live mode end to end: the service with SUMIT replaced by the local fake.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeSumit } from './fake-sumit.mjs';

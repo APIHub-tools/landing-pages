@@ -1,10 +1,11 @@
-// lp-pay on one of our own servers: the same service as the Cloudflare Worker (../src/index.js), run by Node
-// with a SQLite file. What it needs around it is in ../SERVER.md.
+// The whole sale product on one of our own servers: the sale page (plain files), the pay service
+// (../src/index.js) and the buyers list, run by Node with one SQLite file. How it is installed: ../../deploy/README.md.
 import { mkdirSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import service from '../src/index.js';
 import { openDatabase } from './d1.mjs';
+import { sendFile, siteFiles } from './site.mjs';
 
 const MAX_BODY = 64 * 1024; // a checkout form or SUMIT's callback; nothing this service reads is larger
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -18,13 +19,23 @@ const e = process.env;
 
 // The address buyers and SUMIT reach this service at. Every link the service hands out starts with it,
 // so it is set here and never taken from a request.
-const PUBLIC_URL = (e.PUBLIC_URL || '').replace(/\/+$/, '');
-if (!/^https?:\/\//.test(PUBLIC_URL) || !URL.canParse(PUBLIC_URL) || new URL(PUBLIC_URL).origin !== PUBLIC_URL) {
-  refuseToStart('PUBLIC_URL must be the public address of this service with nothing after the host, for example https://pay.example.com');
+const noSlash = (value) => (value || '').replace(/\/+$/, '');
+const isOrigin = (value) => /^https?:\/\//.test(value) && URL.canParse(value) && new URL(value).origin === value;
+const PUBLIC_URL = noSlash(e.PUBLIC_URL);
+if (!isOrigin(PUBLIC_URL)) refuseToStart('PUBLIC_URL must be the public address of this service with nothing after the host, for example https://course.example.com');
+// The buyers list on a port of its own, reached at an address of its own. That makes it another origin than
+// the pages, so nothing a page loads (analytics, an ad pixel) can read the list with the owner's saved password.
+const adminPort = e.ADMIN_PORT ? Number(e.ADMIN_PORT) : null;
+const ADMIN_URL = noSlash(e.ADMIN_URL);
+if (adminPort !== null && !(Number.isInteger(adminPort) && adminPort > 0 && isOrigin(ADMIN_URL) && ADMIN_URL !== PUBLIC_URL)) {
+  refuseToStart('with ADMIN_PORT (a port number), ADMIN_URL must be the public address of that port and differ from PUBLIC_URL, for example https://course.example.com:8443');
 }
+// The pages this server serves itself. Without SITE_DIR only the pay service answers.
+const site = e.SITE_DIR ? siteFiles(e.SITE_DIR) : null;
+const revision = e.REVISION || 'dev'; // the commit this build was made from
 const dailyAfter = e.DAILY_AFTER_MS ? Number(e.DAILY_AFTER_MS) : 60_000;
 if (!(dailyAfter >= 0)) refuseToStart('DAILY_AFTER_MS must be a number of milliseconds');
-// The header in which OUR proxy writes the buyer's address (one address). Behind Cloudflare that is cf-connecting-ip.
+// The header in which OUR proxy writes the buyer's address (one address).
 const clientIpHeader = (e.CLIENT_IP_HEADER || 'cf-connecting-ip').toLowerCase();
 const testHooks = e.PAY_TEST_HOOKS === '1';
 
@@ -44,7 +55,7 @@ mkdirSync(dataDir, { recursive: true });
 const env = {
   DB: openDatabase(path.join(dataDir, 'lp-pay.sqlite')),
   PAY_MODE: e.PAY_MODE,
-  ALLOWED_ORIGINS: e.ALLOWED_ORIGINS,
+  ALLOWED_ORIGINS: e.ALLOWED_ORIGINS || PUBLIC_URL, // the pages this server serves order from its own address
   ORDERS_PER_10_MIN: e.ORDERS_PER_10_MIN,
   SUMIT_COMPANY_ID: e.SUMIT_COMPANY_ID,
   SUMIT_API_KEY: e.SUMIT_API_KEY,
@@ -76,14 +87,26 @@ function readBody(req) {
 
 let warnedNoAddress = 0;
 
-async function handle(req, res) {
+// `base` is the public address of the port the request came in on; `admin` and `rest` say what that port serves.
+async function handle(req, res, { base, admin, rest }) {
   // Only a path on this host: a request line cannot name another one.
   if (!req.url.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) return plain(res, 400, 'bad request');
-  const url = new URL(PUBLIC_URL + req.url);
-  if (url.origin !== PUBLIC_URL) return plain(res, 400, 'bad request');
+  const url = new URL(base + req.url);
+  if (url.origin !== base) return plain(res, 400, 'bad request');
+  if (/^\/admin(?:[./]|$)/.test(url.pathname) ? !admin : !rest) return plain(res, 404, 'not found');
 
-  if (testHooks && url.pathname === '/cdn-cgi/handler/scheduled') {
-    // The address wrangler gives the Worker's daily run, so one set of tests drives both.
+  if (url.pathname === '/healthz') {
+    await env.DB.prepare('SELECT 1 AS up').first('up'); // a database that cannot be read answers 500 below
+    return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: true, revision, mode: env.PAY_MODE === 'live' ? 'live' : 'test' }));
+  }
+  if (site && (req.method === 'GET' || req.method === 'HEAD')) {
+    const found = await site(url.pathname);
+    if (found?.folder) return res.writeHead(302, { location: `${url.pathname}/${url.search}`, 'cache-control': 'no-store' }).end();
+    if (found) return sendFile(req, res, found);
+  }
+
+  if (testHooks && url.pathname === '/test-hooks/daily') {
+    // The tests run the daily job at a time of their choosing.
     await service.scheduled({ scheduledTime: Number(url.searchParams.get('time')) || Date.now() }, env);
     return plain(res, 200, 'ok');
   }
@@ -117,15 +140,18 @@ async function handle(req, res) {
   res.writeHead(response.status, out).end(Buffer.from(await response.arrayBuffer()));
 }
 
-const server = http.createServer((req, res) => {
-  handle(req, res).catch((error) => {
-    console.error(`${req.method} ${req.url.split('?')[0]} failed`, error); // the query holds an order's token
-    if (!res.headersSent) plain(res, 500, 'error');
-    else res.destroy();
+const serve = (scope) =>
+  http.createServer((req, res) => {
+    handle(req, res, scope).catch((error) => {
+      console.error(`${req.method} ${req.url.split('?')[0]} failed`, error); // the query holds an order's token
+      if (!res.headersSent) plain(res, 500, 'error');
+      else res.destroy();
+    });
   });
-});
+const server = serve({ base: PUBLIC_URL, admin: adminPort === null, rest: true });
+const adminServer = adminPort === null ? null : serve({ base: ADMIN_URL, admin: true, rest: false });
 
-// Once a day, as the Worker's cron does: SUMIT is asked again about payments it could not confirm, old data goes.
+// Once a day: SUMIT is asked again about payments it could not confirm, old data goes.
 // The first run comes soon after a start, so a server that restarts every night still gets one.
 async function daily() {
   try {
@@ -141,6 +167,8 @@ setTimeout(() => {
 }, dailyAfter);
 
 function stop() {
+  adminServer?.close();
+  adminServer?.closeIdleConnections();
   server.close(() => {
     env.DB.close();
     process.exit(0);
@@ -151,6 +179,10 @@ function stop() {
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 
+adminServer?.listen(adminPort, e.HOST || '0.0.0.0');
 server.listen(Number(e.PORT) || 8080, e.HOST || '0.0.0.0', () => {
-  console.log(`lp-pay is up: ${PUBLIC_URL}, port ${server.address().port}, mode ${env.PAY_MODE === 'live' ? 'live' : 'test'}, data in ${dataDir}`);
+  console.log(
+    `lp-pay is up: ${PUBLIC_URL}, port ${server.address().port}, mode ${env.PAY_MODE === 'live' ? 'live' : 'test'}, data in ${dataDir}, revision ${revision}` +
+      (site ? `, pages from ${e.SITE_DIR}` : '') + (adminServer ? `, buyers list at ${ADMIN_URL}/admin (port ${adminPort})` : ''),
+  );
 });

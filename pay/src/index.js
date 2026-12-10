@@ -1,5 +1,5 @@
-// lp-pay: card checkout for static landing pages, payments through SUMIT. Runs as a Cloudflare Worker with D1,
-// or under Node on one of our own servers (server/main.mjs), which hands it the same `env`.
+// lp-pay: card checkout for a sale page, payments through SUMIT. server/main.mjs runs it and hands it `env`:
+// the settings, and DB (server/d1.mjs).
 import products from '../products.json' with { type: 'json' };
 import { admin } from './admin.js';
 import { beginRedirect, getPayment } from './sumit.js';

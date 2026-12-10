@@ -1,4 +1,4 @@
-// How long orders and buyers' details are kept. Live mode with the fake SUMIT, its own Worker.
+// How long orders and buyers' details are kept. Live mode with the fake SUMIT, its own service.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { startFakeSumit } from './fake-sumit.mjs';

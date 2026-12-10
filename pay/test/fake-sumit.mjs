@@ -1,4 +1,4 @@
-// Fake SUMIT: the two endpoints the worker calls, on a local port.
+// Fake SUMIT: the endpoints the service calls, on a local port.
 import http from 'node:http';
 
 const envelope = (Data, error = null) => ({

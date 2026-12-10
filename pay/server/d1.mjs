@@ -1,5 +1,5 @@
-// The part of Cloudflare D1's interface that src/ uses, over one SQLite file (node:sqlite, Node 22.13 or newer).
-// Plain "?" parameters only: this binding gives SQLite's numbered ones (?1) by name, D1 gives them by position.
+// The database as src/ uses it (prepare / bind / run / all / first / batch), over one SQLite file
+// (node:sqlite, Node 22.13 or newer). Plain "?" parameters only: node:sqlite binds numbered ones (?1) by name.
 import { DatabaseSync } from 'node:sqlite';
 
 export function openDatabase(file) {
@@ -34,7 +34,7 @@ export function openDatabase(file) {
 
   return {
     prepare: (sql) => statement(sql),
-    // All of the statements or none of them, like D1's batch. Nothing else runs in between: the calls are synchronous.
+    // All of the statements or none of them, Nothing else runs in between: the calls are synchronous.
     async batch(statements) {
       db.exec('BEGIN IMMEDIATE');
       try {

@@ -1,4 +1,4 @@
-// The order cap for everyone together, and the clean-up of test orders. Test mode, its own Worker.
+// The order cap for everyone together, and the clean-up of test orders. Test mode, its own service.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { ADMIN_PASSWORD, buyer, checkout, cleanUp, csvRow, startWorker } from './helpers.mjs';

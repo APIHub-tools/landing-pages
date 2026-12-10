@@ -1,7 +1,7 @@
-// Test helpers: run the service and talk to it over HTTP. It runs under `wrangler dev` (local mode), or,
-// with PAY_RUNTIME=node, as the Node server our own machines run (server/main.mjs; Node 22.13 or newer).
+// Test helpers: run the service (server/main.mjs, Node 22.13 or newer) and talk to it over HTTP.
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,7 @@ export const PRODUCT_NAME = 'קורס בניית אתרים בשיטת APIhub';
 export const ADMIN_PASSWORD = 'סיסמת-בדיקה-42'; // not a secret: exists only inside the test run
 export const DELIVERY_LINKS = [{ label: 'כניסה לקורס', url: 'https://example.com/course?k=1' }];
 
-function freePort() {
+export function freePort() {
   return new Promise((resolve) => {
     const s = net.createServer().listen(0, '127.0.0.1', () => {
       const { port } = s.address();
@@ -24,39 +24,20 @@ function freePort() {
   });
 }
 
-// Starts the service on a free port with a fresh state directory. `secrets` go through
-// an env file, which also keeps a developer's own .dev.vars out of the test run.
+// Starts the service on a free port with a fresh state directory.
 // `dir` keeps the state in a directory of the caller's, so a second start finds the first one's data.
 export async function startWorker({ vars = {}, secrets = {}, dir: keep } = {}) {
   const dir = keep ?? (await mkdtemp(path.join(os.tmpdir(), 'lp-pay-test-')));
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const allVars = { ALLOWED_ORIGINS: `${ORIGIN},http://127.0.0.1:8787`, ...vars };
-  let child;
-  if (process.env.PAY_RUNTIME === 'node') {
-    child = spawn(process.execPath, [path.join(PAY_DIR, 'server/main.mjs')], {
-      cwd: PAY_DIR,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Nothing of the developer's own environment reaches the service.
-      env: { PATH: process.env.PATH, PORT: String(port), PUBLIC_URL: url, DATA_DIR: path.join(dir, 'state'), PAY_TEST_HOOKS: '1', ...allVars, ...secrets },
-    });
-  } else {
-    const envFile = path.join(dir, 'secrets.env');
-    await writeFile(envFile, Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(''));
-    child = spawn(
-      process.execPath,
-      [
-        path.join(PAY_DIR, 'node_modules/wrangler/bin/wrangler.js'), 'dev',
-        '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(await freePort()),
-        '--persist-to', path.join(dir, 'state'), '--env-file', envFile,
-        '--show-interactive-dev-session=false',
-        ...Object.entries(allVars).flatMap(([k, v]) => ['--var', `${k}:${v}`]),
-      ],
-      // Its own process group, so stop() also ends the workerd child.
-      { cwd: PAY_DIR, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } },
-    );
-  }
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(PAY_DIR, 'server/main.mjs')], {
+    cwd: PAY_DIR,
+    detached: true, // its own process group, so stop() ends everything it started
+    stdio: ['ignore', 'pipe', 'pipe'],
+    // Nothing of the developer's own environment reaches the service.
+    env: { PATH: process.env.PATH, PORT: String(port), PUBLIC_URL: url, DATA_DIR: path.join(dir, 'state'), PAY_TEST_HOOKS: '1', ...allVars, ...secrets },
+  });
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
@@ -114,6 +95,20 @@ export function checkout(base, body, { origin = ORIGIN, ip = `198.51.100.${++cli
   });
 }
 
+// One request written by hand, so the test decides the request line and the Host header.
+export function raw(base, { method = 'GET', path: requestPath = '/', headers = {}, body } = {}) {
+  const { hostname, port } = new URL(base);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname, port, method, path: requestPath, headers }, (res) => {
+      let text = '';
+      res.on('data', (chunk) => (text += chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
 export const get = (url, headers = {}) => fetch(url, { redirect: 'manual', headers });
 
 export const basicAuth = (password, user = 'owner') => ({
@@ -141,7 +136,7 @@ export async function adminTotals(base) {
 
 // Runs the daily clean-up as if `days` had passed since now.
 export async function cleanUp(base, days) {
-  const res = await get(`${base}/cdn-cgi/handler/scheduled?time=${Date.now() + days * 86_400_000}`);
+  const res = await get(`${base}/test-hooks/daily?time=${Date.now() + days * 86_400_000}`);
   if (res.status !== 200) throw new Error(`clean-up answered ${res.status}: ${await res.text()}`);
 }
 

@@ -1,8 +1,6 @@
-// The SQLite stand-in for Cloudflare D1 (server/d1.mjs): what src/ relies on. Run with PAY_RUNTIME=node.
+// The database the service writes to (server/d1.mjs): what src/ relies on.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-
-const skip = process.env.PAY_RUNTIME !== 'node' && 'only for the Node server (PAY_RUNTIME=node)';
 
 async function open() {
   const { openDatabase } = await import('../server/d1.mjs');
@@ -12,7 +10,7 @@ async function open() {
 }
 const count = (db) => db.prepare('SELECT COUNT(*) AS n FROM t').first('n');
 
-test('a batch that fails half way leaves nothing behind', { skip }, async () => {
+test('a batch that fails half way leaves nothing behind', async () => {
   const db = await open();
   const insert = (id, n) => db.prepare('INSERT INTO t (id, n) VALUES (?, ?)').bind(id, n);
   await assert.rejects(db.batch([insert('a', 1), insert('b', null)]), /NOT NULL/);
@@ -22,7 +20,7 @@ test('a batch that fails half way leaves nothing behind', { skip }, async () => 
   assert.equal(await count(db), 2);
 });
 
-test('run tells how many rows changed, also when a write was skipped', { skip }, async () => {
+test('run tells how many rows changed, also when a write was skipped', async () => {
   const db = await open();
   const insert = db.prepare('INSERT OR IGNORE INTO t (id, n) VALUES (?, ?)').bind('a', 1);
   assert.equal((await insert.run()).meta.changes, 1);
@@ -30,7 +28,7 @@ test('run tells how many rows changed, also when a write was skipped', { skip },
   assert.equal((await db.prepare('UPDATE t SET n = 2 WHERE id = ?').bind('nobody').run()).meta.changes, 0);
 });
 
-test('first answers a row, one column of it, or null', { skip }, async () => {
+test('first answers a row, one column of it, or null', async () => {
   const db = await open();
   await db.prepare('INSERT INTO t (id, n) VALUES (?, ?)').bind('a', 7).run();
   const row = db.prepare('SELECT * FROM t WHERE id = ?');
@@ -42,7 +40,7 @@ test('first answers a row, one column of it, or null', { skip }, async () => {
   assert.deepEqual((await db.prepare('SELECT id FROM t').all()).results, [{ id: 'a' }]);
 });
 
-test('a numbered parameter is refused, not bound wrongly', { skip }, async () => {
+test('a numbered parameter is refused, not bound wrongly', async () => {
   const db = await open();
   assert.throws(() => db.prepare('SELECT ?1, ?1'), /numbered parameters/);
 });

@@ -1,31 +1,14 @@
-// The Node server our own machines run (server/main.mjs): what the Cloudflare runtime gave for free
-// and this one has to do by itself. Run with PAY_RUNTIME=node on Node 22.13 or newer.
+// The Node server (server/main.mjs): what it does around the pay service. Node 22.13 or newer.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
-import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { startFakeSumit } from './fake-sumit.mjs';
-import { ADMIN_PASSWORD, ORIGIN, buyer, checkout, csvRow, get, startWorker } from './helpers.mjs';
+import { ADMIN_PASSWORD, ORIGIN, buyer, checkout, csvRow, get, raw, startWorker } from './helpers.mjs';
 
-const skip = process.env.PAY_RUNTIME !== 'node' && 'only for the Node server (PAY_RUNTIME=node)';
 const SUMIT = { SUMIT_COMPANY_ID: '123456', SUMIT_API_KEY: 'fake-key' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// One request written by hand, so the test decides the request line and the Host header.
-function raw(base, { method = 'GET', path: requestPath = '/', headers = {}, body } = {}) {
-  const { hostname, port } = new URL(base);
-  return new Promise((resolve, reject) => {
-    const req = http.request({ hostname, port, method, path: requestPath, headers }, (res) => {
-      let text = '';
-      res.on('data', (chunk) => (text += chunk));
-      res.on('end', () => resolve({ status: res.statusCode, text }));
-    });
-    req.on('error', reject);
-    req.end(body);
-  });
-}
 
 // A service with its own state directory, which the test may start a second time.
 async function withState(run) {
@@ -44,7 +27,7 @@ async function withState(run) {
   }
 }
 
-test('the buyers list is still there after a restart', { skip }, async () => {
+test('the buyers list is still there after a restart', async () => {
   await withState(async (start) => {
     const options = { vars: { PAY_MODE: 'test' }, secrets: { ADMIN_PASSWORD } };
     const first = await start(options);
@@ -60,7 +43,7 @@ test('the buyers list is still there after a restart', { skip }, async () => {
   });
 });
 
-test('the daily run starts by itself: a payment SUMIT could not confirm before a restart is confirmed after it', { skip }, async () => {
+test('the daily run starts by itself: a payment SUMIT could not confirm before a restart is confirmed after it', async () => {
   const sumit = await startFakeSumit({ companyId: 123456, apiKey: 'fake-key' });
   try {
     await withState(async (start) => {
@@ -91,7 +74,7 @@ test('the daily run starts by itself: a payment SUMIT could not confirm before a
   }
 });
 
-test('SUMIT is sent the public address, whatever host a request names', { skip }, async () => {
+test('SUMIT is sent the public address, whatever host a request names', async () => {
   const sumit = await startFakeSumit({ companyId: 123456, apiKey: 'fake-key' });
   const service = await startWorker({ vars: { PAY_MODE: 'live', SUMIT_BASE_URL: sumit.url }, secrets: SUMIT });
   try {
@@ -111,7 +94,7 @@ test('SUMIT is sent the public address, whatever host a request names', { skip }
   }
 });
 
-test('a request line that names another host is refused', { skip }, async () => {
+test('a request line that names another host is refused', async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test' } });
   try {
     for (const requestPath of ['//evil.example/', 'http://evil.example/', '/\\evil.example/']) {
@@ -123,7 +106,7 @@ test('a request line that names another host is refused', { skip }, async () => 
   }
 });
 
-test('a body over 64 KB is refused', { skip }, async () => {
+test('a body over 64 KB is refused', async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test' }, secrets: { ADMIN_PASSWORD } });
   try {
     const body = buyer({ name: 'א'.repeat(40_000) }); // two bytes a letter
@@ -140,7 +123,7 @@ test('a body over 64 KB is refused', { skip }, async () => {
   }
 });
 
-test('the buyer address is read from the header the proxy sets, not from one a client can send', { skip }, async () => {
+test('the buyer address is read from the header the proxy sets, not from one a client can send', async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test', CLIENT_IP_HEADER: 'x-real-ip' } });
   const order = (realIp, n) =>
     fetch(`${service.url}/checkout`, {
@@ -160,7 +143,7 @@ test('the buyer address is read from the header the proxy sets, not from one a c
   }
 });
 
-test('a checkout that arrives without the header of our proxy is said in the log', { skip }, async () => {
+test('a checkout that arrives without the header of our proxy is said in the log', async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test', CLIENT_IP_HEADER: 'x-real-ip' } });
   try {
     assert.equal((await checkout(service.url, buyer())).status, 200); // the helper sends cf-connecting-ip only
@@ -170,16 +153,16 @@ test('a checkout that arrives without the header of our proxy is said in the log
   }
 });
 
-test('the daily run cannot be triggered from outside unless the test switch is on', { skip }, async () => {
+test('the daily run cannot be triggered from outside unless the test switch is on', async () => {
   const service = await startWorker({ vars: { PAY_MODE: 'test', PAY_TEST_HOOKS: '' } });
   try {
-    assert.equal((await get(`${service.url}/cdn-cgi/handler/scheduled?time=${Date.now()}`)).status, 404);
+    assert.equal((await get(`${service.url}/test-hooks/daily?time=${Date.now()}`)).status, 404);
   } finally {
     await service.stop();
   }
 });
 
-test('it does not start with a DELIVERY value that is not JSON', { skip }, async () => {
+test('it does not start with a DELIVERY value that is not JSON', async () => {
   for (const DELIVERY of ['{"course-sites":[', '"text"']) {
     const started = await startWorker({ vars: { PAY_MODE: 'test' }, secrets: { DELIVERY } }).catch((error) => error);
     if (!(started instanceof Error)) await started.stop();
@@ -187,7 +170,7 @@ test('it does not start with a DELIVERY value that is not JSON', { skip }, async
   }
 });
 
-test('it does not start without a public address, or with one that has a path', { skip }, async () => {
+test('it does not start without a public address, or with one that has a path', async () => {
   for (const PUBLIC_URL of ['', 'https://pay.example/pay', 'pay.example']) {
     const started = await startWorker({ vars: { PAY_MODE: 'test', PUBLIC_URL } }).catch((error) => error);
     if (!(started instanceof Error)) await started.stop();
