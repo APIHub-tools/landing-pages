@@ -15,6 +15,8 @@ export async function startFakeSumit({ companyId, apiKey }) {
   let beginError = null;
   let getDown = false;
   let getDelay = 0;
+  let listDown = false;
+  let listPageSize = 1000;
 
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -36,6 +38,13 @@ export async function startFakeSumit({ companyId, apiKey }) {
       } else if (req.url === '/billing/payments/get/') {
         const payment = payments.get(body.PaymentID);
         answer = payment ? envelope({ Payment: payment }) : envelope(null, 'Payment not found');
+      } else if (req.url === '/billing/payments/list/' && listDown) {
+        answer = { Status: 2, UserErrorMessage: null, TechnicalErrorDetails: 'Service unavailable', Data: null };
+      } else if (req.url === '/billing/payments/list/') {
+        const inRange = (p) => Date.parse(p.Date) >= Date.parse(body.Date_From) && Date.parse(p.Date) <= Date.parse(body.Date_To);
+        const all = [...payments.values()].filter((p) => (body.Valid == null || p.ValidPayment === body.Valid) && inRange(p));
+        const page = (body.StartIndex || 0) / 1000; // SUMIT's pages hold 1000; the tests make them smaller
+        answer = envelope({ Payments: all.slice(page * listPageSize, (page + 1) * listPageSize), HasNextPage: all.length > (page + 1) * listPageSize });
       } else {
         answer = envelope(null, 'Unknown endpoint');
       }
@@ -53,7 +62,7 @@ export async function startFakeSumit({ companyId, apiKey }) {
     // A field given as undefined is left out of SUMIT's answer.
     addPayment(fields) {
       const ID = nextPaymentId++;
-      const payment = { ID, CustomerID: 550001, ValidPayment: true, Amount: 9.99, Currency: 0, DocumentID: 880001, ...fields };
+      const payment = { ID, CustomerID: 550001, Date: new Date().toISOString(), ValidPayment: true, Amount: 9.99, Currency: 0, DocumentID: 880001, ...fields };
       payment.Status = payment.ValidPayment ? 0 : 1;
       payment.StatusDescription = payment.ValidPayment ? 'Success' : 'Declined';
       payments.set(ID, payment);
@@ -70,6 +79,14 @@ export async function startFakeSumit({ companyId, apiKey }) {
     // payments/get answers after this many milliseconds.
     setGetDelay(ms) {
       getDelay = ms;
+    },
+    // While down, payments/list answers a technical error.
+    setListDown(down) {
+      listDown = down;
+    },
+    // How many payments one page of payments/list holds.
+    setListPageSize(size) {
+      listPageSize = size;
     },
     close: () => new Promise((resolve) => server.close(resolve)),
   };

@@ -2,7 +2,7 @@
 // the settings, and DB (server/d1.mjs).
 import products from '../products.json' with { type: 'json' };
 import { admin } from './admin.js';
-import { beginRedirect, getPayment } from './sumit.js';
+import { beginRedirect, getPayment, listPayments } from './sumit.js';
 import { PRIVATE, esc, hex, json, sha256, shekels, text } from './util.js';
 
 const SCHEMA = [
@@ -57,6 +57,9 @@ const CAP_SHARE = 3; // of one address's unpaid orders, this many count towards 
 const UNCHECKED_PER_ORDER = 5;
 const ASKS_PER_ORDER = 20; // payment ids one order may have SUMIT asked about; the daily run is not counted
 const RECHECKS_PER_DAY = 10; // each may wait for SUMIT's timeout
+const RECONCILE_HOURS = 3; // how far back the frequent look for unreported payments goes; a payment page lives 2 hours
+const RECONCILE_DAYS = 7; // and the daily one, which also covers a time SUMIT or this server was down
+const RECONCILE_PAGES = 20; // of SUMIT's list, 1000 payments each, in one look
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_UNPAID_DAYS = 30; // test orders and orders nobody paid
 const KEEP_DETAILS_DAYS = 7 * 365; // a buyer's name, email and phone
@@ -395,7 +398,43 @@ button { font: inherit; font-weight: 600; width: 100%; padding: 12px; border: 0;
   return new Response(html, { headers: { ...PRIVATE, 'content-type': 'text/html; charset=utf-8' } });
 }
 
-// Once a day: ask SUMIT again about payments it could not confirm, and forget what there is no reason to keep.
+// Finds payments nobody reported: the buyer closed the tab before coming back and SUMIT's call did not arrive.
+// SUMIT's own list of payments is read, and a payment that names one of our waiting orders goes through the
+// same check as a reported one. The list holds every payment of the company: of the others nothing is read
+// but the order name they carry, and nothing is kept or logged.
+async function reconcile(env, now, hours) {
+  const { results: waiting } = await env.DB.prepare(`SELECT * FROM orders WHERE mode = 'live' AND ${UNPAID} AND created_at > ? ORDER BY created_at`)
+    .bind(new Date(now - hours * 3_600_000).toISOString())
+    .all();
+  if (!waiting.length) return { waiting: 0, found: 0 };
+  const orders = new Map(waiting.map((order) => [order.id, order]));
+  // A day's margin on both sides: SUMIT's clock and time zone are its own.
+  const from = new Date(Date.parse(waiting[0].created_at) - DAY_MS).toISOString();
+  const to = new Date(now + DAY_MS).toISOString();
+  let found = 0;
+  for (let page = 0; page < RECONCILE_PAGES; page++) {
+    const answer = await listPayments(env, { from, to, start: page * 1000 });
+    if (!answer.data) {
+      console.error(`looking for unreported payments: SUMIT gave no list (${answer.error})`);
+      return { waiting: waiting.length, found, error: answer.error };
+    }
+    for (const payment of answer.data.Payments ?? []) {
+      const order = orders.get(payment?.ExternalIdentifier);
+      if (!order || !Number.isInteger(payment.ID)) continue;
+      const id = String(payment.ID);
+      // A payment already on the refund list was checked before and stays in SUMIT's list: once is enough.
+      if (await env.DB.prepare('SELECT 1 AS known FROM refunds_due WHERE payment_id = ?').bind(id).first('known')) continue;
+      found++;
+      const status = await confirm(env, order, id, true);
+      console.log(`SUMIT payment ${id} for order ${order.id} was reported by nobody and found in SUMIT's list: the order is ${status ?? order.status}`);
+    }
+    if (!answer.data.HasNextPage) break;
+  }
+  return { waiting: waiting.length, found };
+}
+
+// Once a day: ask SUMIT again about payments it could not confirm, look a week back for payments nobody
+// reported, and forget what there is no reason to keep.
 async function daily(env, now) {
   const { results } = await env.DB.prepare(
     // The one that waited longest since its last try goes first, so each gets its turn.
@@ -407,6 +446,12 @@ async function daily(env, now) {
     } catch (e) {
       console.error(`daily re-check of payment ${order.unchecked} on order ${order.id} failed`, e); // the clean-up below still runs
     }
+  }
+
+  try {
+    await reconcile(env, now, RECONCILE_DAYS * 24);
+  } catch (e) {
+    console.error('the daily look for unreported payments failed', e); // the clean-up below still runs
   }
 
   const before = (days) => new Date(now - days * DAY_MS).toISOString();
@@ -437,6 +482,12 @@ export default {
   async scheduled(controller, env) {
     await ready(env);
     await daily(env, controller.scheduledTime);
+  },
+
+  // The frequent look for payments nobody reported. Answers { waiting, found } and, when SUMIT gave no list, error.
+  async reconcile(env, now = Date.now()) {
+    await ready(env);
+    return reconcile(env, now, RECONCILE_HOURS);
   },
 
   async fetch(request, env) {

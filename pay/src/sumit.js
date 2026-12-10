@@ -1,4 +1,4 @@
-// SUMIT client: the two calls this service makes. Answers { data }, or { error } when SUMIT said no,
+// SUMIT client: the calls this service makes. Answers { data }, or { error } when SUMIT said no,
 // or { error, unasked: true } when SUMIT gave no answer at all (not configured, unreachable, a technical error).
 
 async function call(env, path, body) {
@@ -57,3 +57,7 @@ export function beginRedirect(env, { order, product, returnUrl, cancelUrl, ipnUr
 
 // data.Payment is the payment as SUMIT knows it.
 export const getPayment = (env, PaymentID) => call(env, '/billing/payments/get/', { PaymentID });
+
+// The valid payments the company took between two moments, 1000 to a page: data.Payments, data.HasNextPage.
+export const listPayments = (env, { from, to, start }) =>
+  call(env, '/billing/payments/list/', { Date_From: from, Date_To: to, Valid: true, StartIndex: start });

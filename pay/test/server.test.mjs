@@ -157,6 +157,7 @@ test('the daily run cannot be triggered from outside unless the test switch is o
   const service = await startWorker({ vars: { PAY_MODE: 'test', PAY_TEST_HOOKS: '' } });
   try {
     assert.equal((await get(`${service.url}/test-hooks/daily?time=${Date.now()}`)).status, 404);
+    assert.equal((await get(`${service.url}/test-hooks/reconcile?time=${Date.now()}`)).status, 404);
   } finally {
     await service.stop();
   }

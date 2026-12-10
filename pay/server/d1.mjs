@@ -46,6 +46,8 @@ export function openDatabase(file) {
         throw error;
       }
     },
+    // A consistent copy of the whole database in one new file (which must not exist yet).
+    snapshot: (file) => db.exec(`VACUUM INTO '${file.replaceAll("'", "''")}'`),
     close: () => db.close(),
   };
 }

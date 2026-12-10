@@ -1,10 +1,11 @@
 /* Buying from a landing page: the order dialog on a sale page, and the result on its thanks page.
    A sale page has data-product, data-product-name and data-price on <body> and buttons with data-cta="buy".
-   The pay service's address is LP_CONFIG.pay.endpoint (config.js). What is CHARGED is set in the service
+   The pay service's address is LP_CONFIG.pay.endpoint (config.js): '/' is the server that serves the page itself. What is CHARGED is set in the service
    (pay/products.json); data-price is what the page shows, and the service refuses an order when they differ. */
 (function () {
   var C = window.LP_CONFIG || {};
-  var api = ((C.pay && C.pay.endpoint) || '').replace(/\/+$/, '');
+  var on = (C.pay && C.pay.endpoint) || '';   // empty: no pay service yet
+  var api = on.replace(/\/+$/, '');
   var body = document.body, page = body.getAttribute('data-page') || 'lp';
   var qs = new URLSearchParams(location.search);
   var wa = C.whatsapp ? 'https://wa.me/' + C.whatsapp : (C.whatsappGroup || '');
@@ -32,7 +33,7 @@
     var d = document.createElement('dialog');
     d.className = 'buy';
     d.setAttribute('aria-labelledby', 'buy-t');
-    d.innerHTML = api ?
+    d.innerHTML = on ?
       '<form class="buy-in" novalidate>' +
         '<button type="button" class="buy-x" aria-label="סגירה">×</button>' +
         '<h2 id="buy-t">פרטי ההזמנה</h2>' +
@@ -148,6 +149,6 @@
         show(j.status === 'failed' && j.charged ? 'charged' : j.status);
       }).catch(function () { show('pending'); });
     };
-    if (api && o && t) ask(); else show('unknown');
+    if (on && o && t) ask(); else show('unknown');
   }
 })();

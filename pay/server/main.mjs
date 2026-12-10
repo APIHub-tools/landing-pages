@@ -1,6 +1,6 @@
 // The whole sale product on one of our own servers: the sale page (plain files), the pay service
 // (../src/index.js) and the buyers list, run by Node with one SQLite file. How it is installed: ../../deploy/README.md.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import service from '../src/index.js';
@@ -35,6 +35,13 @@ const site = e.SITE_DIR ? siteFiles(e.SITE_DIR) : null;
 const revision = e.REVISION || 'dev'; // the commit this build was made from
 const dailyAfter = e.DAILY_AFTER_MS ? Number(e.DAILY_AFTER_MS) : 60_000;
 if (!(dailyAfter >= 0)) refuseToStart('DAILY_AFTER_MS must be a number of milliseconds');
+// Copies of the database: where, how often today's copy is rewritten, and how many days of copies are kept.
+const backupDir = e.BACKUP_DIR || null;
+const backupEvery = e.BACKUP_EVERY_MS ? Number(e.BACKUP_EVERY_MS) : 60 * 60_000;
+const backupKeepDays = e.BACKUP_KEEP_DAYS ? Number(e.BACKUP_KEEP_DAYS) : 30;
+if (!(backupEvery > 0) || !(backupKeepDays > 0)) refuseToStart('BACKUP_EVERY_MS (milliseconds) and BACKUP_KEEP_DAYS must be numbers above 0');
+const reconcileEvery = e.RECONCILE_EVERY_MS ? Number(e.RECONCILE_EVERY_MS) : 10 * 60_000;
+if (!(reconcileEvery > 0)) refuseToStart('RECONCILE_EVERY_MS must be a number of milliseconds above 0');
 // The header in which OUR proxy writes the buyer's address (one address).
 const clientIpHeader = (e.CLIENT_IP_HEADER || 'cf-connecting-ip').toLowerCase();
 const testHooks = e.PAY_TEST_HOOKS === '1';
@@ -110,6 +117,9 @@ async function handle(req, res, { base, admin, rest }) {
     await service.scheduled({ scheduledTime: Number(url.searchParams.get('time')) || Date.now() }, env);
     return plain(res, 200, 'ok');
   }
+  if (testHooks && url.pathname === '/test-hooks/reconcile') {
+    return plain(res, 200, JSON.stringify(await service.reconcile(env, Number(url.searchParams.get('time')) || Date.now())));
+  }
 
   let body;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -165,6 +175,47 @@ setTimeout(() => {
   daily();
   setInterval(daily, DAY_MS);
 }, dailyAfter);
+
+// Every few minutes: payments nobody reported are looked up in SUMIT's own list (src/index.js, reconcile).
+// One look at a time: a slow answer from SUMIT must not pile them up.
+let looking = false;
+setInterval(async () => {
+  if (looking) return;
+  looking = true;
+  try {
+    await service.reconcile(env);
+  } catch (error) {
+    console.error('the look for unreported payments failed', error);
+  } finally {
+    looking = false;
+  }
+}, reconcileEvery);
+
+// A copy of the whole database, one file per day; today's is written again every hour. So a damaged file,
+// a bad change or a mistake costs an hour of orders at most (and every payment is in SUMIT as well).
+// Getting the folder off this machine is the host's part: deploy/README.md.
+function snapshot() {
+  try {
+    mkdirSync(backupDir, { recursive: true });
+    const name = (time) => `lp-pay-${new Date(time).toISOString().slice(0, 10)}.sqlite`;
+    const file = path.join(backupDir, name(Date.now()));
+    const isNew = !existsSync(file);
+    rmSync(`${file}.tmp`, { force: true });
+    env.DB.snapshot(`${file}.tmp`);
+    renameSync(`${file}.tmp`, file); // never a half-written copy under the day's name
+    if (isNew) console.log(`a copy of the database is in ${file}`);
+    const oldest = name(Date.now() - backupKeepDays * DAY_MS);
+    for (const old of readdirSync(backupDir)) {
+      if (/^lp-pay-\d{4}-\d{2}-\d{2}\.sqlite$/.test(old) && old < oldest) rmSync(path.join(backupDir, old));
+    }
+  } catch (error) {
+    console.error('the copy of the database failed', error);
+  }
+}
+if (backupDir) {
+  setTimeout(snapshot, Math.min(backupEvery, 30_000)); // a fresh install has its first copy within half a minute
+  setInterval(snapshot, backupEvery);
+}
 
 function stop() {
   adminServer?.close();

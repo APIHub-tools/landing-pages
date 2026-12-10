@@ -140,6 +140,13 @@ export async function cleanUp(base, days) {
   if (res.status !== 200) throw new Error(`clean-up answered ${res.status}: ${await res.text()}`);
 }
 
+// Runs the look for payments nobody reported, as if `days` had passed since now; answers what it found.
+export async function reconcile(base, { days = 0 } = {}) {
+  const res = await get(`${base}/test-hooks/reconcile?time=${Date.now() + days * 86_400_000}`);
+  if (res.status !== 200) throw new Error(`reconcile answered ${res.status}: ${await res.text()}`);
+  return res.json();
+}
+
 // The rows of the refund list (CSV) for this SUMIT payment id.
 export async function refundRows(base, paymentId) {
   const { text } = await adminPage(base, 'refunds', 'admin.csv');
