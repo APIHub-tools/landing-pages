@@ -49,7 +49,9 @@ export function siteFiles(dir) {
 export function sendFile(req, res, { file, type, size, modified }) {
   const headers = { 'content-type': type, 'last-modified': modified.toUTCString(), 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' };
   if (type.startsWith('text/html')) headers['x-frame-options'] = 'DENY';
-  if (Date.parse(req.headers['if-modified-since'] ?? '') >= Math.floor(modified.getTime() / 1000) * 1000) return res.writeHead(304, headers).end();
+  // Only the very same version counts as not modified: after going back to an earlier commit a file carries its
+  // earlier time, and a browser that holds the later version must get the page again.
+  if (Date.parse(req.headers['if-modified-since'] ?? '') === Math.floor(modified.getTime() / 1000) * 1000) return res.writeHead(304, headers).end();
   res.writeHead(200, { ...headers, 'content-length': size });
   if (req.method === 'HEAD') return res.end();
   pipeline(createReadStream(file), res, () => {}); // the file is closed also when the visitor leaves half way

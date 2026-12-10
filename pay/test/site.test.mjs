@@ -80,6 +80,10 @@ test('a page that did not change is not sent again', async () => {
     const again = await get(`${url}/`, { 'if-modified-since': modified });
     assert.equal(again.status, 304);
     assert.equal(await again.text(), '');
+    // A browser that holds a NEWER copy (the page was changed and then put back) must get the page again:
+    // after going back to an earlier version the file carries its earlier time.
+    const newer = new Date(Date.parse(modified) + 3_600_000).toUTCString();
+    assert.equal((await get(`${url}/`, { 'if-modified-since': newer })).status, 200);
   });
 });
 

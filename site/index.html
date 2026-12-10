@@ -50,12 +50,12 @@
     ["studio-avatar", "סטודיו: אווטאר שמדבר בשבילכם"],
     ["studio-sites", "סטודיו: אתר או דף נחיתה"],
     ["studio-social", "סטודיו: סושיאל וקמפיינים"],
-    ["course", "קורס בניית אתרים (דף מכירה עם תשלום)"],
+    ["course", "קורס בניית אתרים (דף מכירה עם תשלום)", "https://course.apihub.co.il/"],   // on its own server, not here
   ];
   var base = location.href.replace(/[^/]*$/, '');
   var ul = document.getElementById('pages');
   PAGES.forEach(function (p) {
-    var url = base + p[0] + '/';
+    var url = p[2] || base + p[0] + '/';
     var ad = url + '?utm_source=facebook&utm_medium=paid&utm_campaign=' + p[0];
     var li = document.createElement('li');
     li.innerHTML = '<div><b></b><code></code></div><div class="acts"><a class="btn btn-outline" target="_blank" rel="noopener">לפתוח</a><button class="btn btn-lime" type="button">להעתיק קישור לפרסום</button></div>';
