@@ -5,7 +5,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { ADMIN_PASSWORD, basicAuth, buyer, checkout, freePort, get, raw, startWorker } from './helpers.mjs';
+import { startFakeSumit } from './fake-sumit.mjs';
+import { ADMIN_PASSWORD, basicAuth, buyer, checkout, freePort, get, pressRefunded, raw, startWorker } from './helpers.mjs';
 
 // A small site: a sale page, its thanks page, one stylesheet, and files that must never reach a visitor.
 async function withSite(run, { vars = {}, secrets = {} } = {}) {
@@ -136,6 +137,31 @@ test('with a port of its own, the buyers list answers only there', async () => {
     },
     { vars: { ADMIN_PORT: String(adminPort), ADMIN_URL: adminUrl }, secrets: { ADMIN_PASSWORD } },
   );
+});
+
+test('after a form post the buyers list sends the owner back to its own address, not to the pages', async () => {
+  const sumit = await startFakeSumit({ companyId: 123456, apiKey: 'fake-key' });
+  const adminPort = await freePort();
+  const adminUrl = `http://127.0.0.1:${adminPort}`;
+  try {
+    await withSite(
+      async ({ url }) => {
+        assert.equal((await checkout(url, buyer({ back: `${url}/` }), { origin: url })).status, 200);
+        const begin = sumit.requests.findLast((r) => r.path === '/billing/payments/beginredirect/');
+        const payment = sumit.addPayment({ ExternalIdentifier: begin.body.ExternalIdentifier, Amount: 5 }); // the wrong amount: a refund is due
+        await get(`${url}/return${new URL(begin.body.RedirectURL).search}&OG-PaymentID=${payment}`);
+        const res = await pressRefunded(adminUrl, payment);
+        assert.equal(res.status, 303);
+        assert.equal(res.headers.get('location'), `${adminUrl}/admin?show=refunds`);
+      },
+      {
+        vars: { PAY_MODE: 'live', SUMIT_BASE_URL: sumit.url, ADMIN_PORT: String(adminPort), ADMIN_URL: adminUrl, ALLOWED_ORIGINS: '' },
+        secrets: { SUMIT_COMPANY_ID: '123456', SUMIT_API_KEY: 'fake-key', ADMIN_PASSWORD },
+      },
+    );
+  } finally {
+    await sumit.close();
+  }
 });
 
 test('the server does not start with a port for the buyers list and no address of its own for it', async () => {
