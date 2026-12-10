@@ -1,5 +1,5 @@
 // The owner's list of orders: /admin (HTML, no JavaScript) and /admin.csv.
-import products from '../products.json';
+import products from '../products.json' with { type: 'json' };
 import { PRIVATE, esc, hex, sha256, shekels, text } from './util.js';
 
 const TABS = {

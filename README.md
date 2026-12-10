@@ -89,6 +89,8 @@ bin/pay test        חזרה למצב בדיקה (שום כרטיס לא מחו�
 - בקשה של קונה לעיין בפרטים שלו או לתקן אותם: במסוף של מסד הנתונים `lp-pay` בלוח של Cloudflare (D1), בטבלה `orders`.
 - חשבונית מס/קבלה יוצאת מ-SUMIT אוטומטית ונשלחת לקונה במייל.
 - בדיקות השירות: `cd pay && npm test` (רצות מול SUMIT מדומה, בלי חיוב ובלי רשת).
+
+**להריץ את שירות התשלום על השרת שלנו במקום ב-Cloudflare:** אותו קוד רץ גם כקונטיינר קטן (Node עם קובץ SQLite), ואז מפתחות SUMIT נשארים בשרת שבו הם כבר נמצאים. כל מה שמי שמתקין צריך כתוב ב-`pay/SERVER.md`: כתובת משלו לשירות, דיסק קטן לרשימת המשלמים, ההגדרות, וסדר ההתקנה. אחרי ההתקנה כותבים את הכתובת ב-`site/assets/config.js` (`pay.endpoint`) ודוחפים. `bin/pay status` עובד גם שם; שאר הפקודות של `bin/pay` הן ל-Cloudflare בלבד, ובשרת שלנו מצב הבדיקה, הסיסמה והקישורים הם הגדרות של הקונטיינר. הבדיקות לגרסה הזאת: `cd pay && npm run test:server` (Node 22.13 ומעלה).
 - אירועי מדידה: `begin_checkout` (נפתח החלון), `generate_lead` (נשלחו פרטים), `purchase` (שולם, בדף התודה). בפיקסל: `InitiateCheckout`, `Lead`, `Purchase`.
 
 ## מדידה
@@ -121,7 +123,7 @@ site/                 מה שמתפרסם, כמו שהוא
 bin/new-page          דף חדש מדף קיים
 bin/check             בדיקה מהירה
 bin/pay               שליטה בשירות התשלום
-pay/                  שירות התשלום (Cloudflare Worker), לא מתפרסם ב-Pages
+pay/                  שירות התשלום (Cloudflare Worker, או קונטיינר לשרת שלנו: pay/SERVER.md), לא מתפרסם ב-Pages
 .github/workflows/deploy.yml   פרסום ל-GitHub Pages בכל push ל-main
 ```
 

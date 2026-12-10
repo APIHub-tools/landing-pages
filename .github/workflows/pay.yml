@@ -1,0 +1,66 @@
+# The pay service (pay/): its tests on both runtimes, then the image for our own servers.
+# Runs only for changes under pay/. The pages themselves still publish with no build and no tests (deploy.yml).
+name: pay
+on:
+  push:
+    branches: [main]
+    paths: ['pay/**', '.github/workflows/pay.yml']
+  pull_request:
+    paths: ['pay/**', '.github/workflows/pay.yml']
+permissions:
+  contents: read
+concurrency:
+  group: pay-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: pay
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: pay/package-lock.json
+      - run: npm ci
+      - name: Tests as a Cloudflare Worker
+        run: npm test
+      - name: Tests as the Node server
+        run: npm run test:server
+  image:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/apihub-tools/lp-pay:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: >
+          docker build -t "$IMAGE"
+          --label "org.opencontainers.image.revision=${{ github.sha }}"
+          --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}"
+          pay/
+      - name: The container starts, answers and takes a test order
+        run: |
+          docker run -d --name pay -p 8080:8080 -e PUBLIC_URL=http://127.0.0.1:8080 -e ALLOWED_ORIGINS=https://apihub-tools.github.io "$IMAGE"
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          test "$(curl -sf http://127.0.0.1:8080/)" = '{"ok":true,"mode":"test"}'
+          curl -sf -X POST http://127.0.0.1:8080/checkout \
+            -H 'origin: https://apihub-tools.github.io' -H 'content-type: application/json' -H 'cf-connecting-ip: 198.51.100.1' \
+            -d '{"product":"course-sites","name":"CI check","email":"ci@example.com","phone":"0501234567","terms":true,"back":"https://apihub-tools.github.io/landing-pages/course/"}' \
+            | tee /dev/stderr | grep -q '"ok":true'
+          docker logs pay
+      - name: Push (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE"
+          echo "image: \`$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")\`" >> "$GITHUB_STEP_SUMMARY"

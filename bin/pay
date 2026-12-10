@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The pay service (pay/, a Cloudflare Worker) from one command. First time: cd pay && npm install && npx wrangler login
+# (On our own server the same service runs as a container: pay/SERVER.md. There only `status` applies.)
 #   bin/pay deploy            publish the service; writes its address into site/assets/config.js
 #   bin/pay status            is it up, and in which mode (test | live)
 #   bin/pay password          set a new password for the buyers list (<address>/admin) and print it once

@@ -1,5 +1,6 @@
-// lp-pay: card checkout for static landing pages. Cloudflare Worker + D1, payments through SUMIT.
-import products from '../products.json';
+// lp-pay: card checkout for static landing pages, payments through SUMIT. Runs as a Cloudflare Worker with D1,
+// or under Node on one of our own servers (server/main.mjs), which hands it the same `env`.
+import products from '../products.json' with { type: 'json' };
 import { admin } from './admin.js';
 import { beginRedirect, getPayment } from './sumit.js';
 import { PRIVATE, esc, hex, json, sha256, shekels, text } from './util.js';
@@ -219,8 +220,8 @@ async function confirm(env, order, paymentId) {
       env.DB.prepare('UPDATE unchecked_payments SET tried_at = ? WHERE order_id = ? AND payment_id = ?').bind(now, order.id, paymentId),
       env.DB.prepare(
         `INSERT OR IGNORE INTO unchecked_payments (order_id, payment_id, seen_at, tried_at)
-         SELECT ?1, ?2, ?3, ?3 WHERE (SELECT COUNT(*) FROM unchecked_payments WHERE order_id = ?1) < ${UNCHECKED_PER_ORDER}`,
-      ).bind(order.id, paymentId, now),
+         SELECT ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM unchecked_payments WHERE order_id = ?) < ${UNCHECKED_PER_ORDER}`,
+      ).bind(order.id, paymentId, now, now, order.id),
     ]);
     if (!tried.meta.changes && !kept.meta.changes) console.error(`payment ${paymentId} on order ${order.id} was not kept for a later check: the order already holds ${UNCHECKED_PER_ORDER}`);
     return same;

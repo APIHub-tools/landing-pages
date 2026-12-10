@@ -1,4 +1,5 @@
-// Test helpers: run the Worker under `wrangler dev` (local mode) and talk to it over HTTP.
+// Test helpers: run the service and talk to it over HTTP. It runs under `wrangler dev` (local mode), or,
+// with PAY_RUNTIME=node, as the Node server our own machines run (server/main.mjs; Node 22.13 or newer).
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
@@ -23,26 +24,39 @@ function freePort() {
   });
 }
 
-// Starts the Worker on a free port with a fresh state directory. `secrets` go through
+// Starts the service on a free port with a fresh state directory. `secrets` go through
 // an env file, which also keeps a developer's own .dev.vars out of the test run.
-export async function startWorker({ vars = {}, secrets = {} } = {}) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'lp-pay-test-'));
+// `dir` keeps the state in a directory of the caller's, so a second start finds the first one's data.
+export async function startWorker({ vars = {}, secrets = {}, dir: keep } = {}) {
+  const dir = keep ?? (await mkdtemp(path.join(os.tmpdir(), 'lp-pay-test-')));
   const port = await freePort();
-  const envFile = path.join(dir, 'secrets.env');
-  await writeFile(envFile, Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(''));
+  const url = `http://127.0.0.1:${port}`;
   const allVars = { ALLOWED_ORIGINS: `${ORIGIN},http://127.0.0.1:8787`, ...vars };
-  const child = spawn(
-    process.execPath,
-    [
-      path.join(PAY_DIR, 'node_modules/wrangler/bin/wrangler.js'), 'dev',
-      '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(await freePort()),
-      '--persist-to', path.join(dir, 'state'), '--env-file', envFile,
-      '--show-interactive-dev-session=false',
-      ...Object.entries(allVars).flatMap(([k, v]) => ['--var', `${k}:${v}`]),
-    ],
-    // Its own process group, so stop() also ends the workerd child.
-    { cwd: PAY_DIR, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } },
-  );
+  let child;
+  if (process.env.PAY_RUNTIME === 'node') {
+    child = spawn(process.execPath, [path.join(PAY_DIR, 'server/main.mjs')], {
+      cwd: PAY_DIR,
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Nothing of the developer's own environment reaches the service.
+      env: { PATH: process.env.PATH, PORT: String(port), PUBLIC_URL: url, DATA_DIR: path.join(dir, 'state'), PAY_TEST_HOOKS: '1', ...allVars, ...secrets },
+    });
+  } else {
+    const envFile = path.join(dir, 'secrets.env');
+    await writeFile(envFile, Object.entries(secrets).map(([k, v]) => `${k}=${v}\n`).join(''));
+    child = spawn(
+      process.execPath,
+      [
+        path.join(PAY_DIR, 'node_modules/wrangler/bin/wrangler.js'), 'dev',
+        '--ip', '127.0.0.1', '--port', String(port), '--inspector-port', String(await freePort()),
+        '--persist-to', path.join(dir, 'state'), '--env-file', envFile,
+        '--show-interactive-dev-session=false',
+        ...Object.entries(allVars).flatMap(([k, v]) => ['--var', `${k}:${v}`]),
+      ],
+      // Its own process group, so stop() also ends the workerd child.
+      { cwd: PAY_DIR, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } },
+    );
+  }
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
@@ -53,7 +67,6 @@ export async function startWorker({ vars = {}, secrets = {} } = {}) {
   };
   process.once('exit', () => killGroup('SIGKILL'));
 
-  const url = `http://127.0.0.1:${port}`;
   const stop = async () => {
     if (child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((resolve) => child.once('exit', resolve));
@@ -62,16 +75,16 @@ export async function startWorker({ vars = {}, secrets = {} } = {}) {
       await exited;
       clearTimeout(force);
     }
-    await rm(dir, { recursive: true, force: true });
+    if (!keep) await rm(dir, { recursive: true, force: true });
   };
 
   for (let i = 0; i < 300; i++) {
     if (child.exitCode !== null) break;
-    if (await fetch(url).then(() => true, () => false)) return { url, stop };
+    if (await fetch(url).then(() => true, () => false)) return { url, stop, log: () => log };
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   await stop();
-  throw new Error(`wrangler dev did not start:\n${log.slice(-3000)}`);
+  throw new Error(`the service did not start:\n${log.slice(-3000)}`);
 }
 
 let buyers = 0;
